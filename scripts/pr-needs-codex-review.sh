@@ -5,6 +5,11 @@
 # Every other command passes untouched.
 set -uo pipefail
 
+block() {
+  echo "Blocked by dev-workflow: $*" >&2
+  exit 2
+}
+
 input=$(cat)
 case "$input" in *gh*pr*create*) ;; *) exit 0 ;; esac
 
@@ -25,12 +30,16 @@ cmd=$(field '.tool_input.command')
 # A grep or echo that only mentions the phrase passes.
 run_re='(^|&&|;|\||'$'\n'')[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
 [[ "$cmd" =~ $run_re ]] || exit 0
-arguments=${cmd#*"${BASH_REMATCH[0]}"}
+match=${BASH_REMATCH[0]}
+prefix=${cmd%%"$match"*}
+arguments=${cmd#*"$match"}
 dir=$(field '.cwd')
 
 # Follow a leading `cd DIR &&` in the command.
-re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)'
-if [[ "$cmd" =~ $re ]]; then
+re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:space:]]*$'
+if [[ -n "${prefix//[[:space:]]/}" ]]; then
+  [[ "$match" == '&&'* && "$prefix" =~ $re ]] ||
+    block "Run PR creation as a separate command."
   d=${BASH_REMATCH[1]}; d=${d#\"}; d=${d%\"}; d=${d#\'}; d=${d%\'}
   d=${d/#\~/$HOME}
   case "$d" in /*) dir=$d ;; *) dir="$dir/$d" ;; esac
@@ -38,11 +47,6 @@ fi
 
 cd "$dir" 2>/dev/null || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
-
-block() {
-  echo "Blocked by dev-workflow: $*" >&2
-  exit 2
-}
 
 selection=$(python3 - "$arguments" <<'PY'
 import shlex
@@ -88,6 +92,8 @@ base=${selection##*$'\n'}
 base=${base#base=}
 branch=$(git symbolic-ref -q --short HEAD) || block "Check out the PR source branch."
 [ "$source_branch" = "$branch" ] || block "Push the current branch, then use gh pr create --head $branch."
+[ -n "$base" ] || block "Specify the target explicitly with gh pr create --head $branch --base <target>."
+git check-ref-format "refs/heads/$base" || block "Specify a valid target branch."
 
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 reviews="$common/codex-reviews"
@@ -95,20 +101,20 @@ if ! head=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
   block "Commit the intended changes before requesting a Codex review."
 fi
 
-repo_info=$(gh repo view --json nameWithOwner,defaultBranchRef \
-  --jq '[.nameWithOwner, .defaultBranchRef.name] | .[]') || block "Could not read the GitHub repository and default branch."
-repository=${repo_info%%$'\n'*}
-default_base=${repo_info##*$'\n'}
-if [ -z "$base" ]; then
-  base=$(git config --get "branch.$branch.gh-merge-base" || true)
-  base=${base:-$default_base}
+repo_args=(repo view --json nameWithOwner,url --jq '[.nameWithOwner, .url] | .[]')
+if [ -n "${GH_REPO:-}" ]; then
+  repo_args+=(-- "$GH_REPO")
 fi
-git check-ref-format "refs/heads/$base" || block "Specify a valid target branch."
+repo_info=$(gh "${repo_args[@]}") || block "Could not read the GitHub repository."
+repository=${repo_info%%$'\n'*}
+repo_url=${repo_info##*$'\n'}
+hostname=$(python3 -c 'from urllib.parse import urlsplit; import sys; print(urlsplit(sys.argv[1]).hostname or "")' "$repo_url")
+[ -n "$hostname" ] || block "Could not verify the GitHub hostname."
 
 remote_branch_sha() {
   local path
   path=$(python3 -c 'from urllib.parse import quote; import sys; print(quote(sys.argv[1]))' "$1")
-  gh api --jq '.object.sha' "repos/$repository/git/ref/heads/$path"
+  gh api --hostname "$hostname" --jq '.object.sha' "repos/$repository/git/ref/heads/$path"
 }
 
 remote_head=$(remote_branch_sha "$source_branch") || block "Could not read the pushed source branch."

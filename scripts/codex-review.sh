@@ -30,7 +30,7 @@ dir="$common/codex-reviews"
 mkdir -p "$dir"
 head=$(git rev-parse HEAD)
 now=$(date '+%Y-%m-%d %H:%M')
-review_cli=(codex -a never exec -s read-only -c 'mcp_servers={}'
+review_cli=(codex -a never exec -s read-only -c 'mcp_servers={}' -c 'notify=[]'
   --disable apps --disable plugins --disable hooks --ignore-rules)
 
 cmd=${1:-}

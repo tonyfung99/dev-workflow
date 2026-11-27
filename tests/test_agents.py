@@ -116,6 +116,7 @@ class AgentRoutingTests(unittest.TestCase):
                         self.assertIn(mode, task["args"])
                         if stage == "branch-review":
                             self.assertIn("mcp_servers={}", task["args"])
+                            self.assertIn("notify=[]", task["args"])
                             disabled = [value for index, value in enumerate(task["args"])
                                         if index and task["args"][index - 1] == "--disable"]
                             self.assertCountEqual(disabled, ["apps", "plugins", "hooks"])

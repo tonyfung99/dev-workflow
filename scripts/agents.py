@@ -74,7 +74,7 @@ def cli_command(agent, writable):
         if writable:
             return [*command, "--sandbox", "workspace-write", "-"]
         return [
-            *command, "--sandbox", "read-only", "-c", "mcp_servers={}",
+            *command, "--sandbox", "read-only", "-c", "mcp_servers={}", "-c", "notify=[]",
             "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
             "--ignore-rules", "-",
         ]

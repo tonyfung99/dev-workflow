@@ -40,8 +40,17 @@ from urllib.parse import unquote
 
 args = sys.argv[1:]
 if args[:2] == ["repo", "view"]:
-    print("owner/repo\nmain")
+    repository = os.environ.get("REVIEW_GATE_REPOSITORY", "github.com/owner/repo")
+    hostname, name = repository.split("/", 1)
+    if os.environ.get("GH_REPO") and args[-2:] != ["--", os.environ["GH_REPO"]]:
+        sys.exit("Repository override omitted")
+    print(f"{name}\nhttps://{hostname}/{name}")
 elif args[0] == "api":
+    hostname, name = os.environ.get("REVIEW_GATE_REPOSITORY", "github.com/owner/repo").split("/", 1)
+    if "--hostname" not in args or args[args.index("--hostname") + 1] != hostname:
+        sys.exit("GitHub API hostname mismatch")
+    if not args[-1].startswith(f"repos/{name}/git/ref/heads/"):
+        sys.exit("GitHub API repository mismatch")
     ref = unquote(args[-1].split("/git/ref/heads/", 1)[1])
     value = os.environ.get("REVIEW_GATE_PUSHED_HEAD") if ref == "feature" else None
     if value:
@@ -105,7 +114,7 @@ class ReviewGateTests(unittest.TestCase):
             text=True,
         )
 
-    def hook(self, command="gh pr create --head feature --draft", **env):
+    def hook(self, command="gh pr create --head feature --base main --draft", **env):
         return subprocess.run(
             ["bash", str(SCRIPTS / "pr-needs-codex-review.sh")],
             cwd=self.repo,
@@ -160,14 +169,25 @@ class ReviewGateTests(unittest.TestCase):
         self.assertIn("needs a Codex review against release", result.stderr)
         self.assertEqual(self.review("branch", "release").returncode, 0)
         self.assertEqual(self.hook(command).returncode, 0)
-        self.git("config", "branch.feature.gh-merge-base", "release")
-        self.assertEqual(self.hook().returncode, 0)
+        result = self.hook("gh pr create --head feature")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Specify the target explicitly", result.stderr)
 
     def test_hook_handles_values_and_rejects_a_second_shell_command(self):
         self.assertEqual(self.review("branch", "main").returncode, 0)
-        good = "gh pr create --body '--head is required' --head feature"
+        good = "gh pr create --body '--head is required' --head feature --base main"
         self.assertEqual(self.hook(good).returncode, 0)
+        self.assertEqual(self.hook(f'cd "{self.repo}" && {good}').returncode, 0)
         result = self.hook(good + " && echo done")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Run PR creation as a separate command", result.stderr)
+
+    def test_hook_uses_the_create_repository_and_hostname(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        repository = "ghe.example/owner/fork"
+        result = self.hook(GH_REPO=repository, REVIEW_GATE_REPOSITORY=repository)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.hook("export GH_REPO=owner/fork && gh pr create --head feature")
         self.assertEqual(result.returncode, 2)
         self.assertIn("Run PR creation as a separate command", result.stderr)
 
@@ -175,6 +195,7 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual(self.review("branch", "main").returncode, 0)
         args = json.loads(self.args_log.read_text())
         self.assertIn("--ignore-rules", args)
+        self.assertIn("notify=[]", args)
         self.assertEqual(args[args.index("hooks") - 1], "--disable")
 
     def test_empty_marker_at_head_does_not_satisfy_hook(self):
