@@ -141,6 +141,19 @@ Verify the change with fresh evidence:
 
 ## Phase 5: Review
 
+For changes that touch a risky path in the repo guide or affect a guarantee
+enforced across modules, use the existing review to check that guarantee:
+
+- Give the reviewer the approved requirement and its constraints. Have them
+  describe the expected state and side effects after success, rejection, or
+  partial failure, where relevant. For a fresh reviewer, capture these
+  expectations before sharing the implementation or diff.
+- Trace the normal entry point through the affected code to those outcomes.
+  Read the test assertions and use the run results to identify which outcomes
+  were exercised.
+- Record any mismatch or missing evidence with code and test references. Fix
+  it within the approved scope or hand it off through the repo's issue tracker.
+
 1. Review the whole branch for correctness, reuse, and unnecessary duplication.
 2. Verify substantive findings against the code and relevant tests before
    fixing them. Record why you reject other findings.
