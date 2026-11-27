@@ -1,10 +1,13 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "agents.py"
@@ -76,6 +79,25 @@ class AgentRoutingTests(unittest.TestCase):
         saved = self.route("setup", "--host", "codex", "--test-author", "claude")
         self.assertEqual(self.route("status", "--host", "codex", cwd=linked), saved)
 
+    def test_successful_save_preserves_next_writers_lock(self):
+        runner = runpy.run_path(str(SCRIPT))
+        profile = self.repo / ".git" / "dev-workflow-agents.json"
+        lock = profile.with_suffix(".lock")
+        replace = Path.replace
+
+        def replace_with_next_writer(path, target):
+            result = replace(path, target)
+            with lock.open("x", encoding="utf-8") as next_writer:
+                next_writer.write("Next writer owns this lock.")
+            return result
+
+        args = SimpleNamespace(host="codex", **dict.fromkeys(runner["STAGES"]))
+        with patch.object(Path, "replace", replace_with_next_writer):
+            runner["save_profile"](profile, args)
+
+        self.assertEqual(json.loads(profile.read_text()), {"codex": {}})
+        self.assertEqual(lock.read_text(), "Next writer owns this lock.")
+
     def test_dispatches_both_directions_with_stage_permissions(self):
         for host, agent in (("codex", "claude"), ("claude", "codex")):
             self.route(
@@ -92,6 +114,13 @@ class AgentRoutingTests(unittest.TestCase):
                     if agent == "codex":
                         mode = "read-only" if stage == "branch-review" else "workspace-write"
                         self.assertIn(mode, task["args"])
+                        if stage == "branch-review":
+                            self.assertIn("mcp_servers={}", task["args"])
+                            disabled = [value for index, value in enumerate(task["args"])
+                                        if index and task["args"][index - 1] == "--disable"]
+                            self.assertCountEqual(disabled, ["apps", "plugins"])
+                        else:
+                            self.assertNotIn("mcp_servers={}", task["args"])
                     else:
                         mode = "plan" if stage == "branch-review" else "acceptEdits"
                         self.assertIn(mode, task["args"])

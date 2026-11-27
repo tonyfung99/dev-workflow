@@ -59,8 +59,9 @@ def save_profile(path, args):
             json.dump(profiles, stream, indent=2)
             stream.write("\n")
         lock.replace(path)
-    finally:
+    except Exception:
         lock.unlink(missing_ok=True)
+        raise
 
 
 def cli_command(agent, writable):
@@ -69,8 +70,13 @@ def cli_command(agent, writable):
         raise ValueError(f"{agent} CLI is not installed or is missing from PATH")
 
     if agent == "codex":
-        sandbox = "workspace-write" if writable else "read-only"
-        return [binary, "-a", "never", "exec", "--sandbox", sandbox, "-"]
+        command = [binary, "-a", "never", "exec"]
+        if writable:
+            return [*command, "--sandbox", "workspace-write", "-"]
+        return [
+            *command, "--sandbox", "read-only", "-c", "mcp_servers={}",
+            "--disable", "apps", "--disable", "plugins", "-",
+        ]
 
     permission_mode = "acceptEdits" if writable else "plan"
     tools = "Read,Glob,Grep,Edit,Write" if writable else "Read,Glob,Grep"

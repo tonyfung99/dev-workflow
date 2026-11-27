@@ -30,6 +30,7 @@ dir="$common/codex-reviews"
 mkdir -p "$dir"
 head=$(git rev-parse HEAD)
 now=$(date '+%Y-%m-%d %H:%M')
+review_cli=(codex -a never exec -s read-only -c 'mcp_servers={}' --disable apps --disable plugins)
 
 cmd=${1:-}
 [ -n "$cmd" ] || usage
@@ -57,7 +58,7 @@ Read the plan and the spec, and search the repository as needed. Report only mat
 4. Risk: data loss, security, migrations, external side effects.
 
 For each finding give: severity (P0 to P3), the plan task it concerns, the problem in one or two sentences, and a concrete fix. If there is nothing material, say exactly: No material findings."
-    (cd "$root" && codex exec -s read-only -o "$out" "$prompt" </dev/null >/dev/null 2>"$out.err") || {
+    (cd "$root" && "${review_cli[@]}" -o "$out" "$prompt" </dev/null >/dev/null 2>"$out.err") || {
       echo "codex plan review failed:" >&2; grep -v 'rmcp::transport' "$out.err" | tail -n 15 >&2; exit 1; }
     ;;
   branch)
@@ -67,7 +68,7 @@ For each finding give: severity (P0 to P3), the plan task it concerns, the probl
     out="$dir/$head.md"
     tmp_dir=$(mktemp -d "$dir/.branch-review.XXXXXX")
     trap 'rm -rf -- "$tmp_dir"' EXIT
-    if ! (cd "$root" && codex exec -s read-only review --base "$base" -o "$tmp_dir/result" </dev/null >/dev/null 2>"$tmp_dir/stderr"); then
+    if ! (cd "$root" && "${review_cli[@]}" review --base "$base" -o "$tmp_dir/result" </dev/null >/dev/null 2>"$tmp_dir/stderr"); then
       echo "Codex branch review failed:" >&2
       grep -v 'rmcp::transport' "$tmp_dir/stderr" | tail -n 15 >&2 || true
       exit 1
