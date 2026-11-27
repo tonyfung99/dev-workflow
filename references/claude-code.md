@@ -20,7 +20,7 @@ them in the plan.
 | 3 | `superpowers:subagent-driven-development` |
 | 4 | `superpowers:verification-before-completion` |
 | 5 | SDD final review, `simplify`, then `superpowers:receiving-code-review` |
-| 7 | `superpowers:finishing-a-development-branch` |
+| 7 | Final review of the committed HEAD, then `superpowers:finishing-a-development-branch` |
 
 If an optional skill is unavailable, carry out the shared phase directly.
 Pass the active worktree path and `git diff <base>...HEAD` to `simplify` if it
@@ -88,23 +88,25 @@ step changes, and only for tasks marked `Executor: codex`:
 Tasks still run one at a time in one worktree. Never run a Codex task and a
 Claude implementer at the same time.
 
-## Phase 5 without a saved profile
+## Phase 7 final review and PR hook
 
-With `codex review: on`, run `bash <skill>/scripts/codex-review.sh branch <base>`
-in the background. Triage findings with `superpowers:receiving-code-review`.
-Fixes after that review do not require a second Codex run. The shared Phase 5
-still calls for rerunning checks affected by those fixes.
-
-## Phase 7 with the Claude Code PR hook
+Without a saved profile, `codex review: on` runs
+`bash <skill>/scripts/codex-review.sh branch <base>` in the background. Finish
+the docs and commit the intended changes before running it. Run this final
+review before `superpowers:finishing-a-development-branch` opens the PR.
+Use `superpowers:receiving-code-review` to verify findings against the code or
+tests. After a fix, rerun affected checks, update affected docs, commit, and
+review the new HEAD.
 
 Include `Codex review: N findings — A fixed, R rejected (<reasons>)` when a
-Codex review ran. If Claude Code settings register
-`scripts/pr-needs-codex-review.sh`, the hook requires a real Codex branch
-review before `gh pr create`. When a saved profile selects Codex for branch
-review, use `scripts/codex-review.sh branch <base>` for that review so the hook
-can find its result. A Claude review does not satisfy the Codex hook.
+Codex review ran, along with the reviewed SHA. If Claude Code settings
+register `scripts/pr-needs-codex-review.sh`, the hook looks for a Codex review
+with a report body or an explicit skip marker for the current HEAD before
+`gh pr create`. When the effective branch reviewer is Codex, use
+`scripts/codex-review.sh branch <base>` to produce the review marker.
 
 When the user explicitly turns Codex review off for the session, record their
 words using `bash <skill>/scripts/codex-review.sh skip "<the user's words>"`.
-Report a blocked hook if its requirements cannot be met. Keep the prepared PR
-handoff and verification evidence.
+Run it for the final HEAD. A new commit requires a fresh marker while the
+user's instruction still applies. Report a blocked hook if its requirements
+cannot be met. Keep the prepared PR handoff and verification evidence.

@@ -6,13 +6,22 @@
 #   bash codex-review.sh skip   "<the user's words turning codex review off>"
 #
 # Reviews are saved under <git-common-dir>/codex-reviews/ (never committed,
-# shared by all worktrees). A branch review is named <HEAD sha>.md; the
-# PR hook (pr-needs-codex-review.sh) looks for it before `gh pr create`.
+# shared by all worktrees). A branch review is named <HEAD sha>.md. The
+# PR hook (pr-needs-codex-review.sh) requires it for the current commit.
 set -euo pipefail
 
 usage() {
   echo 'usage: codex-review.sh plan <plan-file> [spec-file] | branch <base> | skip "<reason>"' >&2
   exit 64
+}
+
+require_clean_tracked() {
+  local status
+  status=$(git -C "$root" status --porcelain=v1 --untracked-files=no)
+  if [ -n "$status" ]; then
+    echo "Codex branch review requires a clean tracked worktree. Commit the intended changes and retry." >&2
+    exit 1
+  fi
 }
 
 root=$(git rev-parse --show-toplevel)
@@ -53,13 +62,30 @@ For each finding give: severity (P0 to P3), the plan task it concerns, the probl
     ;;
   branch)
     [ $# -eq 1 ] || usage
+    require_clean_tracked
     base=$1
     out="$dir/$head.md"
-    tmp="$out.tmp"
-    (cd "$root" && codex exec -s read-only review --base "$base" -o "$tmp" </dev/null >/dev/null 2>"$out.err") || {
-      echo "codex branch review failed:" >&2; grep -v 'rmcp::transport' "$out.err" | tail -n 15 >&2; exit 1; }
-    { echo "<!-- codex branch review: base=$base head=$head date=$now -->"; cat "$tmp"; } >"$out"
-    rm -f "$tmp"
+    tmp_dir=$(mktemp -d "$dir/.branch-review.XXXXXX")
+    trap 'rm -rf -- "$tmp_dir"' EXIT
+    if ! (cd "$root" && codex exec -s read-only review --base "$base" -o "$tmp_dir/result" </dev/null >/dev/null 2>"$tmp_dir/stderr"); then
+      echo "Codex branch review failed:" >&2
+      grep -v 'rmcp::transport' "$tmp_dir/stderr" | tail -n 15 >&2 || true
+      exit 1
+    fi
+    if [ ! -s "$tmp_dir/result" ] || ! grep -q '[^[:space:]]' "$tmp_dir/result"; then
+      echo "Codex branch review returned no findings report. Retry the review." >&2
+      exit 1
+    fi
+    {
+      printf '<!-- codex branch review: base=%s head=%s date=%s -->\n' "$base" "$head" "$now"
+      cat "$tmp_dir/result"
+    } >"$tmp_dir/review.md"
+    require_clean_tracked
+    if [ "$(git -C "$root" rev-parse HEAD)" != "$head" ]; then
+      echo "HEAD changed during the Codex branch review. Review the current commit." >&2
+      exit 1
+    fi
+    mv "$tmp_dir/review.md" "$out"
     ;;
   skip)
     [ $# -eq 1 ] && [ -n "$1" ] || usage

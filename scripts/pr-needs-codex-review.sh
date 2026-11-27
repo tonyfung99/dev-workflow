@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code PreToolUse hook (matcher: Bash).
-# Blocks `gh pr create` until Codex has reviewed the branch, i.e. until
-# <git-common-dir>/codex-reviews/ holds <sha>.md (or <sha>.skipped) for a
-# commit on this branch: an ancestor of HEAD that is not on the base branch.
+# Blocks `gh pr create` until <git-common-dir>/codex-reviews/ holds a
+# review with a body (<sha>.md) or explicit skip (<sha>.skipped) for current HEAD.
 # Every other command passes untouched.
 set -uo pipefail
 
@@ -41,7 +40,24 @@ git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 reviews="$common/codex-reviews"
-head=$(git rev-parse HEAD)
+if ! head=$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null); then
+  echo "Blocked by dev-workflow: commit the intended changes before requesting a Codex review." >&2
+  exit 2
+fi
+
+review="$reviews/$head.md"
+if [ -f "$review" ] && awk '
+  NR == 1 && /^<!-- codex branch review:/ { next }
+  /[^[:space:]]/ { found = 1; exit }
+  END { exit !found }
+' "$review"; then
+  exit 0
+fi
+
+skip="$reviews/$head.skipped"
+if [ -f "$skip" ] && [ -s "$skip" ]; then
+  exit 0
+fi
 
 base=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
 if [ -z "$base" ]; then
@@ -50,23 +66,13 @@ if [ -z "$base" ]; then
   done
 fi
 
-for f in "$reviews"/*.md "$reviews"/*.skipped; do
-  [ -e "$f" ] || continue
-  sha=$(basename "$f"); sha=${sha%.*}
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
-  git merge-base --is-ancestor "$sha" "$head" 2>/dev/null || continue
-  if [ -n "$base" ] && git merge-base --is-ancestor "$sha" "$base" 2>/dev/null; then
-    continue
-  fi
-  exit 0
-done
-
 skill="$HOME/.claude/skills/dev-workflow/scripts/codex-review.sh"
 cat >&2 <<EOF
-Blocked by dev-workflow: Codex has not reviewed this branch (HEAD ${head:0:7}).
-1. Run: bash $skill branch ${base:-main}
-2. Triage the findings (superpowers:receiving-code-review), fix what holds up.
-3. Run gh pr create again.
+Blocked by dev-workflow: the current commit (HEAD ${head:0:7}) needs a Codex review.
+1. Commit the intended implementation and docs changes.
+2. Run: bash $skill branch ${base:-main}
+3. Verify the findings against code or tests. If fixes change HEAD, run the affected checks, update affected docs, and review the new commit.
+4. Run gh pr create again.
 Only if the user turned codex review off in this session:
   bash $skill skip "<the user's words>"
 EOF

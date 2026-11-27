@@ -142,9 +142,8 @@ Verify the change with fresh evidence:
 ## Phase 5: Review
 
 1. Review the whole branch for correctness, reuse, and unnecessary duplication.
-2. Run the configured branch review. Supply the base, head, diff, spec, and
-   verification evidence. Fix findings that hold up and record why you reject
-   others. Report the actual reviewer and what it reviewed.
+2. Verify substantive findings against the code and relevant tests before
+   fixing them. Record why you reject other findings.
 3. After a review fix changes behaviour, tests, or runtime configuration, rerun
    affected Phase 4 checks. Update the `Ran / Not run` line and refresh any
    affected browser evidence.
@@ -166,18 +165,30 @@ Verify the change with fresh evidence:
 
 ## Phase 7: Finish
 
-Follow the repo's finish and merge rules. If a later change invalidates
-verification, rerun the affected Phase 4 checks and update the evidence before
-opening a PR. Use the Git or GitHub tools the host provides when authorized.
+Follow the repo's finish and merge rules:
+
+1. Complete Phase 6 and commit the intended implementation, tests, and docs.
+   Rerun any affected Phase 4 checks if a later change invalidated the evidence.
+2. Run the configured final branch review for the committed HEAD. Supply the
+   base, HEAD SHA, diff, spec, and verification evidence. Verify substantive
+   findings against the code and relevant tests before fixing them. Record why
+   you reject other findings.
+3. If a review fix changes the branch, rerun affected Phase 4 checks, update
+   affected Phase 6 docs, commit the changes, and review the new HEAD. Repeat
+   until the review covers the commit going into the PR, subject to the repo's
+   review rules.
+4. Use the Git or GitHub tools the host provides when authorized. Confirm the
+   review evidence matches the PR head before opening the PR.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
   invariants it covers,
 - the `Ran / Not run` line from Phase 4,
 - the evidence screenshots (or their paths),
-- the actual reviewer, the findings disposition, and any independent review
-  still needed. Follow the repo's review rules when preparing a draft or
-  ready PR.
+- the actual reviewer, reviewed commit SHA, findings disposition, and any
+  independent review still needed. Report skipped or unavailable review
+  explicitly. Follow the repo's review rules when preparing a draft or ready
+  PR.
 
 ## Red flags
 
