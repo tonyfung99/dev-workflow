@@ -75,6 +75,11 @@ these three sections in addition to what brainstorming asks for:
 (Write "n/a — <why>" for a line that cannot happen, e.g. pure logic has no real environment.)
 ```
 
+Use the risky paths in the repo guide to identify any existing behaviour this
+change must preserve. Put each affected invariant in Acceptance scenarios and
+name the existing test that covers it, or specify the regression test to add.
+For a repo that defines where to verify an invariant, use that entry point.
+
 Each scenario and how-this-breaks line gets one test, at the cheapest level
 that would catch the bug. Choose e2e only when the behaviour exists only in a
 real browser: a flow across the page and storage or the server, a browser
@@ -92,9 +97,11 @@ its `**Files:**` block:
 **Executor:** claude | codex — <one-line reason>
 ```
 
-- **Task 1 is always the test task.** It writes the failing tests for the
-  design's scenarios and how-this-breaks list, each at the level the design
-  chose, before any implementation. Later tasks make them pass.
+- **Task 1 is always the test task.** Pin the design's scenarios and
+  how-this-breaks list at the chosen test levels before implementation. Add
+  failing tests for new or unfixed behaviour. Reuse relevant tests for
+  behaviour that already works and must be preserved. Run those tests as a
+  baseline and again in Phase 4. Later tasks make the new tests pass.
 - **Executor rules** (`codex dev: auto`):
   - Task 1 (acceptance tests) → `codex`. A different author than the code.
   - A brief with exact interfaces, about 1 to 3 files, no design judgment →
@@ -135,9 +142,10 @@ step changes, and only for tasks marked `Executor: codex`:
 4. **Controller runs the browser tests, if any.** Codex cannot run e2e
    tests. If a Codex task wrote or changed e2e tests, run only those files
    yourself and append the command and result to its report file. A task
-   with no e2e change needs no browser run. Task 1: the new tests must fail
-   for the expected reason (the missing feature), not for a typo or a broken
-   locator. A wrong failure reason is a review finding for the fix loop.
+   with no e2e change needs no browser run. For Task 1, confirm that each new
+   test for a feature or fix fails for the intended behaviour, and record the
+   baseline result of existing tests for unchanged behaviour. A wrong failure
+   reason is a review finding for the fix loop.
 5. Run the normal task review (review package + task reviewer). A Codex task
    is reviewed by a Claude subagent, so it gets the other model's eyes.
 6. Fix rounds 1 to 3: write the findings to a file, then
@@ -173,7 +181,10 @@ Use `superpowers:verification-before-completion`, then:
    with Bash `run_in_background`.
 4. Triage Codex's findings with `superpowers:receiving-code-review`. Fix what
    holds up. Note each rejected finding with a one-line reason.
-5. Fixes after the Codex review do not need a second Codex run.
+5. Fixes after the Codex review do not need a second Codex run. If a review
+   fix changes behaviour, test coverage, or runtime configuration, rerun the
+   affected Phase 4 checks. Update the `Ran / Not run` line and refresh any
+   affected browser evidence.
 
 ## Phase 6: Docs
 
@@ -183,13 +194,20 @@ Use `superpowers:verification-before-completion`, then:
   Supersede it with a new one that links back.
 - **Capability map:** one line per new reusable module, component, or style.
 - **Explainer:** if the repo has `docs/explainer/`, or the user accepted
-  setup in Phase 0, run the `refresh-explainer` skill.
+  setup in Phase 0, run the `refresh-explainer` skill. For affected guarantees,
+  check the current code path and use the verification evidence when deciding
+  what the explainer can claim.
 - No other docs. Do not update old specs or plans. They are history.
 
 ## Phase 7: Finish
 
-Use `superpowers:finishing-a-development-branch`. The PR body includes:
-- scenario → test mapping, with each test's level,
+Use `superpowers:finishing-a-development-branch`. If any later change
+invalidates earlier verification, rerun the affected Phase 4 checks and update
+its evidence before opening the PR.
+
+The PR body includes:
+- scenario → test mapping, with each test's level and the affected repo
+  invariants it covers,
 - the `Ran / Not run` line from Phase 4,
 - the evidence screenshots (or their paths),
 - the line `Codex review: N findings — A fixed, R rejected (<reasons>)`.
