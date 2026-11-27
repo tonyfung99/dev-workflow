@@ -118,9 +118,11 @@ class AgentRoutingTests(unittest.TestCase):
                             self.assertIn("mcp_servers={}", task["args"])
                             disabled = [value for index, value in enumerate(task["args"])
                                         if index and task["args"][index - 1] == "--disable"]
-                            self.assertCountEqual(disabled, ["apps", "plugins"])
+                            self.assertCountEqual(disabled, ["apps", "plugins", "hooks"])
+                            self.assertIn("--ignore-rules", task["args"])
                         else:
                             self.assertNotIn("mcp_servers={}", task["args"])
+                            self.assertNotIn("--ignore-rules", task["args"])
                     else:
                         mode = "plan" if stage == "branch-review" else "acceptEdits"
                         self.assertIn(mode, task["args"])

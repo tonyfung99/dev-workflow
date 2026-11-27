@@ -8,12 +8,14 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 CODEX_STUB = """#!/usr/bin/env python3
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
 args = sys.argv[1:]
+Path(os.environ["REVIEW_GATE_ARGS"]).write_text(json.dumps(args))
 output_flag = "-o" if "-o" in args else "--output-last-message"
 output = Path(args[args.index(output_flag) + 1])
 behavior = os.environ["REVIEW_GATE_STUB"]
@@ -27,6 +29,26 @@ if behavior == "move-head":
 if behavior == "dirty-worktree":
     Path("tracked.txt").write_text("Concurrent tracked edit.\\n")
 if behavior == "fail":
+    sys.exit(1)
+"""
+
+GH_STUB = r"""#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from urllib.parse import unquote
+
+args = sys.argv[1:]
+if args[:2] == ["repo", "view"]:
+    print("owner/repo\nmain")
+elif args[0] == "api":
+    ref = unquote(args[-1].split("/git/ref/heads/", 1)[1])
+    value = os.environ.get("REVIEW_GATE_PUSHED_HEAD") if ref == "feature" else None
+    if value:
+        print(value)
+    else:
+        subprocess.run(["git", "rev-parse", f"refs/heads/{ref}"], check=True)
+else:
     sys.exit(1)
 """
 
@@ -50,7 +72,14 @@ class ReviewGateTests(unittest.TestCase):
         codex = stub_dir / "codex"
         codex.write_text(CODEX_STUB, encoding="utf-8")
         codex.chmod(0o755)
-        self.env = {**os.environ, "PATH": str(stub_dir) + os.pathsep + os.environ["PATH"]}
+        gh = stub_dir / "gh"
+        gh.write_text(GH_STUB, encoding="utf-8")
+        gh.chmod(0o755)
+        self.args_log = directory / "review-args.json"
+        self.env = {
+            **os.environ, "PATH": str(stub_dir) + os.pathsep + os.environ["PATH"],
+            "REVIEW_GATE_ARGS": str(self.args_log),
+        }
         self.reviews = self.repo / ".git" / "codex-reviews"
 
     def git(self, *args):
@@ -76,11 +105,11 @@ class ReviewGateTests(unittest.TestCase):
             text=True,
         )
 
-    def hook(self, command="gh pr create --draft"):
+    def hook(self, command="gh pr create --head feature --draft", **env):
         return subprocess.run(
             ["bash", str(SCRIPTS / "pr-needs-codex-review.sh")],
             cwd=self.repo,
-            env=self.env,
+            env={**self.env, **env},
             input=json.dumps({"cwd": str(self.repo), "tool_input": {"command": command}}),
             capture_output=True,
             text=True,
@@ -109,6 +138,44 @@ class ReviewGateTests(unittest.TestCase):
 
         self.commit("New work after skip")
         self.assertEqual(self.hook().returncode, 2)
+
+    def test_hook_compares_checked_out_and_pushed_source(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        for command in ("gh pr create --head main", "gh pr create --draft"):
+            result = self.hook(command)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("use gh pr create --head feature", result.stderr)
+        stale_head = self.git("rev-parse", "main")
+        result = self.hook(REVIEW_GATE_PUSHED_HEAD=stale_head)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Push the reviewed commit", result.stderr)
+
+    def test_review_marker_matches_the_selected_comparison_base(self):
+        self.git("branch", "release")
+        self.commit("More branch work")
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        command = "gh pr create -Hfeature --base=release"
+        result = self.hook(command)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("needs a Codex review against release", result.stderr)
+        self.assertEqual(self.review("branch", "release").returncode, 0)
+        self.assertEqual(self.hook(command).returncode, 0)
+        self.git("config", "branch.feature.gh-merge-base", "release")
+        self.assertEqual(self.hook().returncode, 0)
+
+    def test_hook_handles_values_and_rejects_a_second_shell_command(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        good = "gh pr create --body '--head is required' --head feature"
+        self.assertEqual(self.hook(good).returncode, 0)
+        result = self.hook(good + " && echo done")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Run PR creation as a separate command", result.stderr)
+
+    def test_review_disables_ambient_hooks_and_rules(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        args = json.loads(self.args_log.read_text())
+        self.assertIn("--ignore-rules", args)
+        self.assertEqual(args[args.index("hooks") - 1], "--disable")
 
     def test_empty_marker_at_head_does_not_satisfy_hook(self):
         self.reviews.mkdir()

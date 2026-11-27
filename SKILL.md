@@ -178,7 +178,8 @@ Follow the repo's finish and merge rules:
    until the review covers the commit going into the PR, subject to the repo's
    review rules.
 4. Use the Git or GitHub tools the host provides when authorized. Confirm the
-   review evidence matches the PR head before opening the PR.
+   review evidence matches the pushed PR head and the selected comparison
+   base before opening the PR.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo

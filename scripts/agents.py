@@ -75,7 +75,8 @@ def cli_command(agent, writable):
             return [*command, "--sandbox", "workspace-write", "-"]
         return [
             *command, "--sandbox", "read-only", "-c", "mcp_servers={}",
-            "--disable", "apps", "--disable", "plugins", "-",
+            "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
+            "--ignore-rules", "-",
         ]
 
     permission_mode = "acceptEdits" if writable else "plan"

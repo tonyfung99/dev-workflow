@@ -30,7 +30,8 @@ dir="$common/codex-reviews"
 mkdir -p "$dir"
 head=$(git rev-parse HEAD)
 now=$(date '+%Y-%m-%d %H:%M')
-review_cli=(codex -a never exec -s read-only -c 'mcp_servers={}' --disable apps --disable plugins)
+review_cli=(codex -a never exec -s read-only -c 'mcp_servers={}'
+  --disable apps --disable plugins --disable hooks --ignore-rules)
 
 cmd=${1:-}
 [ -n "$cmd" ] || usage
@@ -65,10 +66,12 @@ For each finding give: severity (P0 to P3), the plan task it concerns, the probl
     [ $# -eq 1 ] || usage
     require_clean_tracked
     base=$1
+    base_commit=$(git rev-parse --verify --end-of-options "$base^{commit}")
+    merge_base=$(git merge-base "$head" "$base_commit")
     out="$dir/$head.md"
     tmp_dir=$(mktemp -d "$dir/.branch-review.XXXXXX")
     trap 'rm -rf -- "$tmp_dir"' EXIT
-    if ! (cd "$root" && "${review_cli[@]}" review --base "$base" -o "$tmp_dir/result" </dev/null >/dev/null 2>"$tmp_dir/stderr"); then
+    if ! (cd "$root" && "${review_cli[@]}" review --base "$base_commit" -o "$tmp_dir/result" </dev/null >/dev/null 2>"$tmp_dir/stderr"); then
       echo "Codex branch review failed:" >&2
       grep -v 'rmcp::transport' "$tmp_dir/stderr" | tail -n 15 >&2 || true
       exit 1
@@ -78,7 +81,8 @@ For each finding give: severity (P0 to P3), the plan task it concerns, the probl
       exit 1
     fi
     {
-      printf '<!-- codex branch review: base=%s head=%s date=%s -->\n' "$base" "$head" "$now"
+      printf '<!-- codex branch review: base=%s head=%s merge_base=%s date=%s -->\n' \
+        "$base" "$head" "$merge_base" "$now"
       cat "$tmp_dir/result"
     } >"$tmp_dir/review.md"
     require_clean_tracked

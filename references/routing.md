@@ -89,8 +89,9 @@ the Claude review worker has no shell. For a Claude Code branch protected by
 the existing Codex PR hook, follow the Claude integration.
 
 Keep review read-only. External Codex reviews run with a read-only shell
-sandbox and with MCP servers, apps, and plugins disabled. Report who authored
-the change and who reviewed it.
+sandbox and disable MCP servers, apps, plugins, and hooks. They skip user and
+project command rules for the review subprocess. Managed requirements still
+apply. Report who authored the change and who reviewed it.
 A fresh session of the same agent is a separate-context review, while a
 different agent may provide a different model. Use `self-review` when the
 controller reviews its own work.

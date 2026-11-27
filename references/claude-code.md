@@ -100,10 +100,13 @@ review the new HEAD.
 
 Include `Codex review: N findings — A fixed, R rejected (<reasons>)` when a
 Codex review ran, along with the reviewed SHA. If Claude Code settings
-register `scripts/pr-needs-codex-review.sh`, the hook looks for a Codex review
-with a report body or an explicit skip marker for the current HEAD before
-`gh pr create`. When the effective branch reviewer is Codex, use
-`scripts/codex-review.sh branch <base>` to produce the review marker.
+register `scripts/pr-needs-codex-review.sh`, push the reviewed branch to the
+same repository and run `gh pr create --head <current-branch> --base <target>`.
+The hook checks the pushed source commit and the merge base with the current
+GitHub target. Fetch the target before the review and pass its remote-tracking
+ref or SHA to `scripts/codex-review.sh branch <base>`. The hook matches that
+record against the proposed comparison. This local hook covers direct PR
+creation from the checked-out branch in the same repository.
 
 When the user explicitly turns Codex review off for the session, record their
 words using `bash <skill>/scripts/codex-review.sh skip "<the user's words>"`.
