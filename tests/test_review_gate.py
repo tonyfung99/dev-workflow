@@ -191,6 +191,19 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("Run PR creation as a separate command", result.stderr)
 
+    def test_hook_blocks_unsupported_repo_overrides_and_directory_changes(self):
+        commands = (
+            'cd "$REVIEW_GATE_CHECKOUT" && gh pr create --head feature --base main',
+            "GH_REPO=owner/fork gh pr create --head feature --base main",
+            "env GH_REPO=owner/fork gh pr create --head feature --base main",
+            "gh -R owner/fork pr create --head feature --base main",
+            "gh --repo=owner/fork pr create --head feature --base main",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.hook(command, REVIEW_GATE_CHECKOUT=str(self.repo))
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_review_disables_ambient_hooks_and_rules(self):
         self.assertEqual(self.review("branch", "main").returncode, 0)
         args = json.loads(self.args_log.read_text())

@@ -28,7 +28,15 @@ print(d or "")' "$1"
 cmd=$(field '.tool_input.command')
 # Only a command that runs it: at the start, or after && ; | or a newline.
 # A grep or echo that only mentions the phrase passes.
-run_re='(^|&&|;|\||'$'\n'')[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+segment='(^|&&|;|\||'$'\n'')[[:space:]]*'
+create='pr[[:space:]]+create([[:space:]]|$)'
+assignment='[[:alpha:]_][[:alnum:]_]*=("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]]*)[[:space:]]+'
+inline_env_re="${segment}(env[[:space:]]+)?(${assignment})+gh[[:space:]]+${create}"
+global_repo_re="${segment}gh[[:space:]]+(-R[[:space:]]*|--repo(=|[[:space:]]+))[^[:space:]]+[[:space:]]+${create}"
+if [[ "$cmd" =~ $inline_env_re || "$cmd" =~ $global_repo_re ]]; then
+  block "Use direct gh pr create from the checkout with its GitHub environment already set."
+fi
+run_re="${segment}gh[[:space:]]+${create}"
 [[ "$cmd" =~ $run_re ]] || exit 0
 match=${BASH_REMATCH[0]}
 prefix=${cmd%%"$match"*}
@@ -40,13 +48,20 @@ re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:s
 if [[ -n "${prefix//[[:space:]]/}" ]]; then
   [[ "$match" == '&&'* && "$prefix" =~ $re ]] ||
     block "Run PR creation as a separate command."
-  d=${BASH_REMATCH[1]}; d=${d#\"}; d=${d%\"}; d=${d#\'}; d=${d%\'}
-  d=${d/#\~/$HOME}
+  d=${BASH_REMATCH[1]}
+  case "$d" in
+    \"*\") d=${d#\"}; d=${d%\"} ;;
+    \'*\') d=${d#\'}; d=${d%\'} ;;
+    \~|\~/*) d=${d/#\~/$HOME} ;;
+  esac
+  case "$d" in
+    *'$'*|*'`'*|*'\'*|*'*'*|*'?'*|*'['*) block "Run PR creation directly from the checkout." ;;
+  esac
   case "$d" in /*) dir=$d ;; *) dir="$dir/$d" ;; esac
 fi
 
-cd "$dir" 2>/dev/null || exit 0
-git rev-parse --git-dir >/dev/null 2>&1 || exit 0
+cd "$dir" 2>/dev/null || block "Run PR creation directly from the source checkout."
+git rev-parse --git-dir >/dev/null 2>&1 || block "Run PR creation from a Git worktree."
 
 selection=$(python3 - "$arguments" <<'PY'
 import shlex

@@ -105,8 +105,9 @@ same repository and run `gh pr create --head <current-branch> --base <target>`.
 The hook checks the pushed source commit and the merge base with the current
 GitHub target. Fetch the target before the review and pass its remote-tracking
 ref or SHA to `scripts/codex-review.sh branch <base>`. The hook matches that
-record against the proposed comparison. This local hook covers direct PR
-creation from the checked-out branch in the same repository.
+record against the proposed comparison. This local hook covers a direct
+`gh pr create` command from the source checkout with the repository and
+authentication already set in the environment.
 
 When the user explicitly turns Codex review off for the session, record their
 words using `bash <skill>/scripts/codex-review.sh skip "<the user's words>"`.
