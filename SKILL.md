@@ -146,8 +146,10 @@ enforced across modules, use the existing review to check that guarantee:
 
 - Give the reviewer the approved requirement and its constraints. Have them
   describe the expected state and side effects after success, rejection, or
-  partial failure, where relevant. For a fresh reviewer, capture these
-  expectations before sharing the implementation or diff.
+  partial failure, where relevant. If a fresh reviewer can receive a follow-up,
+  capture their expectations before sharing the implementation or diff. For a
+  one-brief review, include the controller's expectations alongside the diff
+  and label who wrote them.
 - Trace the normal entry point through the affected code to those outcomes.
   Read the test assertions and use the run results to identify which outcomes
   were exercised.
