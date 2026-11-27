@@ -1,15 +1,15 @@
 # Claude Code integration
 
-When Claude Code has no saved profile, use the legacy workflow below. Superpowers
-runs each phase. `codex review` defaults to `on` and `codex dev` to `auto`. Apply
-the user's switches for this session.
+When Claude Code has no saved profile, use the legacy workflow below as the
+default. Superpowers runs each phase. `codex review` defaults to `on` and
+`codex dev` to `auto`. Apply the user's switches for this session.
 
 With a saved profile, use the same Superpowers skills for the phases and use
 the profile for test authoring, implementation, and review. Follow the
 configured dispatch procedure in [routing.md](routing.md). Keep the plan
 approval gate. The legacy switches belong to the no-profile workflow. Apply
-explicit instructions for the current run as overrides and state them in the
-plan.
+explicit session routing overrides before saved or legacy defaults and state
+them in the plan.
 
 ## Superpowers phases
 

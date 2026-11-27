@@ -80,8 +80,7 @@ def cli_command(agent, writable):
     ]
 
 
-def run_stage(args, routes):
-    agent = routes[args.stage]
+def run_stage(args, agent):
     if agent not in ("codex", "claude"):
         raise ValueError(f"{args.stage} is set to {agent}; handle it in the controller")
 
@@ -118,11 +117,15 @@ def main():
             f"--{stage}", dest=stage, choices=choices(stage)
         )
     run = commands.choices["run"]
+    run.add_argument("--agent", choices=("codex", "claude"),
+                     help="Override the saved route for this invocation")
     run.add_argument("stage", choices=STAGES)
     run.add_argument("brief", type=Path)
     args = parser.parse_args()
 
     try:
+        if args.command == "run" and args.agent:
+            return run_stage(args, args.agent)
         path = git_path("--git-common-dir") / "dev-workflow-agents.json"
         if args.command == "setup":
             save_profile(path, args)
@@ -130,7 +133,7 @@ def main():
         saved = profiles.get(args.host, {})
         routes = {stage: saved.get(stage, "current") for stage in STAGES}
         if args.command == "run":
-            return run_stage(args, routes)
+            return run_stage(args, routes[args.stage])
         print(json.dumps({
             "host": args.host,
             "configured": args.host in profiles,

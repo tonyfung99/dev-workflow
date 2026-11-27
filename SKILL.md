@@ -14,12 +14,13 @@ report, even when another agent writes code or reviews it.
   editing, shell, and Git tools. Use optional skills where available. Follow
   the repo's workflow requirements on every host.
 - **Delegation:** read [routing](references/routing.md) to load the current
-  host profile. Without a saved profile, Codex and other hosts work locally
-  and label their own review as self-review. Claude Code has its own defaults.
+  session overrides and host profile. Session choices take precedence.
+  Without either, Codex and other hosts work locally and label their own
+  review as self-review. Claude Code has its own defaults.
 
-If invoked as `dev-workflow setup` or `dev-workflow status`, follow the matching
-procedure in the routing reference before the starting checks. Finish that
-command without starting a development task.
+Handle `dev-workflow setup` (including `--session codex-only` and `--repo`) and
+`dev-workflow status` before the starting checks. Follow the matching routing
+procedure and finish the command without starting a development task.
 
 Track one checklist item per phase. Use the host's task tracker when available.
 

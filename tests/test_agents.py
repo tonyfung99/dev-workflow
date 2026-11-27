@@ -109,3 +109,28 @@ class AgentRoutingTests(unittest.TestCase):
         )
         self.assertNotEqual(invalid.returncode, 0)
         self.assertFalse((self.repo / ".git" / "dev-workflow-agents.json").exists())
+
+    def test_one_off_dispatch_uses_override_and_preserves_saved_profile(self):
+        profile = self.route("setup", "--host", "codex", "--branch-review", "claude")
+        config = Path(profile["config"])
+        before = config.read_bytes()
+        one_off = self.route(
+            "run", "--host", "codex", "--agent", "codex",
+            "branch-review", str(self.brief),
+        )
+        self.assertEqual(one_off["agent"], "codex")
+        self.assertIn("read-only", one_off["args"])
+        self.assertEqual(config.read_bytes(), before)
+        saved = self.route("run", "--host", "codex", "branch-review", str(self.brief))
+        self.assertEqual(saved["agent"], "claude")
+
+    def test_one_off_dispatch_requires_no_saved_profile(self):
+        one_off = self.route(
+            "run", "--host", "codex", "--agent", "codex",
+            "test-author", str(self.brief),
+        )
+        self.assertEqual(one_off["agent"], "codex")
+        self.assertIn("workspace-write", one_off["args"])
+        status = self.route("status", "--host", "codex")
+        self.assertFalse(status["configured"])
+        self.assertFalse(Path(status["config"]).exists())
