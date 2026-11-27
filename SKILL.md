@@ -1,19 +1,27 @@
 ---
 name: dev-workflow
-description: Use when starting development work in a repository (a feature, a behaviour change, a refactor, or a bug fix that needs a design choice), before brainstorming or planning, and when the user sets the "codex review" or "codex dev" switches.
+description: Use for design, test-first implementation, verification, review, and documentation in Codex, Claude Code, or another coding agent. Use when starting a feature, refactor, or bug fix that needs a design choice, configuring dev-workflow delegation, or setting the Claude Code "codex review" or "codex dev" switches.
 ---
 
 # Dev Workflow
 
-One workflow for all development. Superpowers skills run each phase. This
-skill adds four things at fixed points: reuse of existing code, tests that
-catch real bugs, Codex as a second model, and docs that match the code.
+Use the phases below for development. The controller is the agent in the
+current conversation. It owns the plan, worktree, verification, and final
+report, even when another agent writes code or reviews it.
 
-**Codex is part of the default flow.** `codex review` is `on` and `codex dev`
-is `auto` unless the user turned them off in this session. Silence about
-Codex means the defaults apply. Never wait for the user to mention Codex.
+- **Claude Code:** read [Claude Code integration](references/claude-code.md).
+- **Codex or another coding agent:** run the phases with the host's planning,
+  editing, shell, and Git tools. Use optional skills where available. Follow
+  the repo's workflow requirements on every host.
+- **Delegation:** read [routing](references/routing.md) to load the current
+  host profile. Without a saved profile, Codex and other hosts work locally
+  and label their own review as self-review. Claude Code has its own defaults.
 
-Create one todo per phase below, and keep them through the session.
+If invoked as `dev-workflow setup` or `dev-workflow status`, follow the matching
+procedure in the routing reference before the starting checks. Finish that
+command without starting a development task.
+
+Track one checklist item per phase. Use the host's task tracker when available.
 
 ## Starting
 
@@ -25,8 +33,8 @@ Before Phase 0, check two things, in this order:
    plain words: "What do you want to build, and why?" Give no menu of task
    types.
 
-If both are missing, ask both in one short message. Do not show the switch
-status here. The switches appear once, at the top of the plan (Phase 2).
+If both are missing, ask both in one short message. Show the active routing
+and any host switches at the top of the plan in Phase 2.
 
 ## Phase 0: Context and setup
 
@@ -56,8 +64,8 @@ follow those as well.
 
 ## Phase 1: Brainstorm
 
-Use `superpowers:brainstorming`. The design doc, short or full, MUST contain
-these three sections in addition to what brainstorming asks for:
+Establish the goal, constraints, and likely approach before planning. The
+short or full design must include these three sections:
 
 ```markdown
 ## Reuses
@@ -88,13 +96,13 @@ does not get an e2e test.
 
 ## Phase 2: Plan
 
-Use `superpowers:writing-plans`. Add these three lines to EVERY task, under
-its `**Files:**` block:
+Write an ordered plan with file paths, acceptance checks, and executors. Add
+these three lines below each task's `**Files:**` block:
 
 ```markdown
 **Reuses:** `path` — what for   (or: none — searched <what>)
 **Tests:** <scenario / how-this-breaks lines this task pins, each with its level>
-**Executor:** claude | codex — <one-line reason>
+**Executor:** <current | native | claude | codex> — <one-line reason>
 ```
 
 - **Task 1 is always the test task.** Pin the design's scenarios and
@@ -102,87 +110,41 @@ its `**Files:**` block:
   failing tests for new or unfixed behaviour. Reuse relevant tests for
   behaviour that already works and must be preserved. Run those tests as a
   baseline and again in Phase 4. Later tasks make the new tests pass.
-- **Executor rules** (`codex dev: auto`):
-  - Task 1 (acceptance tests) → `codex`. A different author than the code.
-  - A brief with exact interfaces, about 1 to 3 files, no design judgment →
-    `codex`.
-  - Crosses many modules, needs this conversation's context, debugging, or
-    UI that needs design judgment → `claude`.
-  - Its done-check is a browser or e2e test the implementer must iterate
-    against → `claude`. Codex's sandbox cannot launch a browser (macOS
-    denies Chromium a Mach port) or reliably open a local port. Task 1 is
-    the exception: writing the tests needs no browser, and the controller
-    confirms they fail.
-  - `codex dev: off` → every task `claude`.
-- **Codex plan review** (`codex review: on`). After the plan is written and
-  before the user sees it:
-  1. Run `bash <this skill>/scripts/codex-review.sh plan <plan-file> <spec-file>`
-     with Bash `run_in_background` (about 1 to 3 minutes).
-  2. For each finding: fix the plan, or reject it with a one-line reason.
-  3. Show the user the plan with these two lines at the top:
-     `Switches: codex review <on|off>, codex dev <auto|off>`
-     `Codex plan review: N findings — A fixed, R rejected (<reasons>)`.
-
-  Plan approval stays the user's gate.
+- Run the configured plan review before showing the plan. Resolve findings
+  or give a reason for rejecting them. Report who reviewed it and whether
+  review was independent, self-review, unavailable, or off. Get the user's
+  approval before implementation. An already approved, still-current plan is
+  enough.
 
 ## Phase 3: Implement
 
-Use `superpowers:subagent-driven-development` as written. Only the dispatch
-step changes, and only for tasks marked `Executor: codex`:
+Work on one approved task at a time in the active worktree. For a delegated
+task, provide only the task, acceptance checks, files, and relevant context.
+Review the returned diff against the plan and run the checks yourself. Use
+the configured task reviewer before moving to the next task.
 
-1. Make the brief with SDD's `task-brief` script, as usual.
-2. Write the dispatch file `<workspace>/task-N-dispatch.md`: the body of
-   SDD's `implementer-prompt.md`, filled in exactly as for a Claude subagent
-   (brief path, context, report path).
-3. Run it with Bash `run_in_background`:
-   `bash <this skill>/scripts/codex-task.sh run <worktree> <dispatch-file> <report-file>`
-   It prints Codex's status (DONE / DONE_WITH_CONCERNS / BLOCKED /
-   NEEDS_CONTEXT) and the commit the script made for it. Codex never runs
-   git; its sandbox can refuse git writes. Handle the status as SDD says.
-4. **Controller runs the browser tests, if any.** Codex cannot run e2e
-   tests. If a Codex task wrote or changed e2e tests, run only those files
-   yourself and append the command and result to its report file. A task
-   with no e2e change needs no browser run. For Task 1, confirm that each new
-   test for a feature or fix fails for the intended behaviour, and record the
-   baseline result of existing tests for unchanged behaviour. A wrong failure
-   reason is a review finding for the fix loop.
-5. Run the normal task review (review package + task reviewer). A Codex task
-   is reviewed by a Claude subagent, so it gets the other model's eyes.
-6. Fix rounds 1 to 3: write the findings to a file, then
-   `bash <this skill>/scripts/codex-task.sh resume <report-file> <findings-file>`.
-   Rounds 4 and 5 go to a Claude subagent, as SDD's escalation rule says.
-7. **Fallback:** a non-zero exit, no status, a run over 15 minutes, or a
-   second BLOCKED / NEEDS_CONTEXT → re-dispatch the task to a Claude
-   subagent. Ledger: `Ruling: Task N moved codex→claude — <why>`.
-8. Completion ledger line names the executor:
-   `Task N: complete (codex, commits <a>..<b>, review clean)`.
-
-Tasks still run one at a time in one worktree. Never run a Codex task and a
-Claude implementer at the same time.
+Confirm Task 1's new tests fail for the expected behaviour and record the
+baseline for existing tests. Run browser checks on the host that can access
+the app. Record each task's actual executor, result, and any fallback.
 
 ## Phase 4: Verify
 
-Use `superpowers:verification-before-completion`, then:
+Verify the change with fresh evidence:
 - Run the tests that cover the branch's changes: the tests the tasks name,
   plus the existing tests of the modules the branch changed. Do not run the
   whole suite; CI does that. Read the output.
 - Write one line: `Ran: <what>. Not run: <what>, because <why>.`
 - User-visible change: drive the real app through its main scenario once
-  (browser tool or Playwright MCP). Save the screenshot to
-  `<workspace>/evidence/`.
+  with a browser or Playwright if the host can access the app. Save the
+  screenshot to `<workspace>/evidence/`. If blocked, record why.
 
 ## Phase 5: Review
 
-1. SDD's whole-branch final review, as written.
-2. Run the `simplify` skill on the branch diff (reuse and duplication). It
-   reads the session's working directory, so when the work is in another
-   worktree, pass it the path and `git diff <base>...HEAD` from there.
-3. `codex review: on` → `bash <this skill>/scripts/codex-review.sh branch <base>`
-   with Bash `run_in_background`.
-4. Triage Codex's findings with `superpowers:receiving-code-review`. Fix what
-   holds up. Note each rejected finding with a one-line reason.
-5. Fixes after the Codex review do not need a second Codex run. If a review
-   fix changes behaviour, test coverage, or runtime configuration, rerun the
+1. Review the whole branch for correctness, reuse, and unnecessary duplication.
+2. Run the configured branch review. Supply the base, head, diff, spec, and
+   verification evidence. Fix findings that hold up and record why you reject
+   others. Report the actual reviewer and what it reviewed.
+3. After a review fix changes behaviour, tests, or runtime configuration, rerun
    affected Phase 4 checks. Update the `Ran / Not run` line and refresh any
    affected browser evidence.
 
@@ -194,44 +156,41 @@ Use `superpowers:verification-before-completion`, then:
   Supersede it with a new one that links back.
 - **Capability map:** one line per new reusable module, component, or style.
 - **Explainer:** if the repo has `docs/explainer/`, or the user accepted
-  setup in Phase 0, run the `refresh-explainer` skill. For affected guarantees,
-  check the current code path and use the verification evidence when deciding
-  what the explainer can claim.
+  setup in Phase 0, use the repo's `refresh-explainer` skill where available.
+  If the host cannot invoke it, read and follow its repository instructions.
+  If no explainer instructions exist, follow the repo's docs rules and report
+  any refresh left pending. For affected guarantees, check the current code
+  path and the verification evidence.
 - No other docs. Do not update old specs or plans. They are history.
 
 ## Phase 7: Finish
 
-Use `superpowers:finishing-a-development-branch`. If any later change
-invalidates earlier verification, rerun the affected Phase 4 checks and update
-its evidence before opening the PR.
+Follow the repo's finish and merge rules. If a later change invalidates
+verification, rerun the affected Phase 4 checks and update the evidence before
+opening a PR. Use the Git or GitHub tools the host provides when authorized.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
   invariants it covers,
 - the `Ran / Not run` line from Phase 4,
 - the evidence screenshots (or their paths),
-- the line `Codex review: N findings — A fixed, R rejected (<reasons>)`.
-
-A hook blocks `gh pr create` until Codex has reviewed the branch. If the user
-turned `codex review` off in this session, record it first:
-`bash <this skill>/scripts/codex-review.sh skip "<the user's words>"`.
+- the actual reviewer, the findings disposition, and any independent review
+  still needed. Follow the repo's review rules when preparing a draft or
+  ready PR.
 
 ## Red flags
 
 | Thought | Reality |
 |---|---|
-| "The user never mentioned Codex, so I won't use it" | The defaults are on. Only the user's words turn them off. |
-| "The plan is small, a Codex review is overkill" | `codex review: on` means every plan. It takes 1 to 3 minutes. |
-| "SDD's final review passed, Codex adds nothing" | Codex is a different model. A second view is the point. |
-| "Time is short, I'll put the tests in a last task" | Task 1 is the tests. Tests at the end check the code you wrote, not the behaviour you need. |
-| "Codex is slow, I'll implement its task myself" | Use the fallback rule and write a ruling. The controller never implements. |
-| "It touches the UI, so every scenario gets an e2e test" | Use the cheapest level that catches the bug. E2E only for what only a browser shows. |
-| "I'll run the full suite to be safe" | Run what covers the change. CI runs the rest. Say what you did not run. |
-| "Nothing reusable exists" (without a search) | `Reuses:` needs the search you did. |
-| "I'll write the skip marker to get past the hook" | Only when the user turned review off. Quote their words. |
+| "We can add the tests at the end" | Task 1 pins the behaviour before implementation. |
+| "A browser test is always stronger" | Use the cheapest level that catches the bug. |
+| "A delegated report means the task passed" | The controller checks the actual diff and test output. |
+| "The current agent reviewed its own work, so review was independent" | Record self-review explicitly. |
+| "Nothing reusable exists" | Document the search and the relevant modules. |
 
 ## Files
 
+- `scripts/agents.py` stores profiles and runs explicitly configured external agents.
 - `scripts/codex-task.sh`: run or resume Codex for one SDD task.
 - `scripts/codex-review.sh`: plan review, branch review, or skip marker.
 - `scripts/pr-needs-codex-review.sh`: the PreToolUse hook on `gh pr create`.
