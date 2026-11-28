@@ -236,7 +236,8 @@ review is complete and still applies.
 2. Check for a completed final review covering the committed HEAD and
    comparison base. Reuse it only if required findings are resolved. If the
    review is missing, stale, or incomplete, run or resume the configured
-   review when available. Supply the base, HEAD SHA, diff, spec, and
+   review when available. Record a permitted off or skip decision. For a
+   review, supply the base, HEAD SHA, diff, spec, and
    verification evidence. Verify substantive findings before fixing them
    and record why you reject other findings.
 3. If a fix changes the branch again, rerun affected checks, update affected
@@ -246,7 +247,8 @@ review is complete and still applies.
    is pending or unavailable, hold the update and report the blocker. A
    draft PR can hold work in progress where the repo allows it. Before
    opening a ready PR, marking a draft ready, or reporting a PR ready,
-   verify that the review covers the actual pushed HEAD and comparison base.
+   verify that review covers the actual pushed HEAD and comparison base, or
+   record an off or skip decision that meets the repo's rules.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
