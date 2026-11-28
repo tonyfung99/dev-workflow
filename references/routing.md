@@ -68,7 +68,11 @@ python3 <skill>/scripts/agents.py setup --host claude --test-author codex --impl
 
 ## During development
 
-Resolve each stage before planning. Use the session override first, then the
+Task size determines which stages run. Agent routing selects the executor
+for stages that run. On the fast path the current session edits and checks
+the work. Apply the final review route when Phase 7 calls for it.
+
+Resolve each full-path stage before planning. Use the session override first, then the
 saved profile for the current host, then the defaults in `SKILL.md` and the
 Claude integration. State the effective routes at the top of the plan.
 

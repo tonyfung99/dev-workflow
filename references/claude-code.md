@@ -1,11 +1,17 @@
 # Claude Code integration
 
-When Claude Code has no saved profile, use the legacy workflow below as the
-default. Superpowers runs each phase. `codex review` defaults to `on` and
+For a full task, use the shared dev-workflow phases as the authority.
+The Superpowers skills below are optional aids. Apply each only when it
+helps the current phase. Keep one design, one plan, and one configured
+review per stage. On the fast path, skip the planning and task dispatch
+steps below. Apply the final review and hook rules when delivering a PR.
+
+When Claude Code has no saved profile, use the legacy routing below.
+`codex review` defaults to `on` and
 `codex dev` to `auto`. Apply the user's switches for this session.
 
-With a saved profile, use the same Superpowers skills for the phases and use
-the profile for test authoring, implementation, and review. Follow the
+With a saved profile, use the profile for test authoring, implementation,
+and review. Follow the
 configured dispatch procedure in [routing.md](routing.md). Keep the plan
 approval gate. The legacy switches belong to the no-profile workflow. Apply
 explicit session routing overrides before saved or legacy defaults and state
@@ -19,7 +25,7 @@ them in the plan.
 | 2 | `superpowers:writing-plans` |
 | 3 | `superpowers:subagent-driven-development` |
 | 4 | `superpowers:verification-before-completion` |
-| 5 | SDD final review, `simplify`, then `superpowers:receiving-code-review` |
+| 5 | Review and handle findings using the shared phases. Use `simplify` only when it replaces the corresponding self-review work. |
 | 7 | Final review of the committed HEAD, then `superpowers:finishing-a-development-branch` |
 
 If an optional skill is unavailable, carry out the shared phase directly.
@@ -55,13 +61,16 @@ Use `Executor: claude | codex` in the plan.
 
 ## Phase 3 without a saved profile
 
-Use `superpowers:subagent-driven-development` as written. Only the dispatch
-step changes, and only for tasks marked `Executor: codex`:
+When using `superpowers:subagent-driven-development`, apply the dispatch
+below for tasks marked `Executor: codex`. Otherwise write the same brief
+from Phase 3 directly, use the Codex command below for configured Codex tasks,
+and follow the shared review and fallback rules.
 
-1. Make the brief with SDD's `task-brief` script, as usual.
-2. Write the dispatch file `<workspace>/task-N-dispatch.md`: the body of
-   SDD's `implementer-prompt.md`, filled in exactly as for a Claude subagent
-   (brief path, context, report path).
+1. Make the brief with SDD's `task-brief` script if using SDD. Otherwise
+   include the task, acceptance checks, files, and relevant context.
+2. Write `<workspace>/task-N-dispatch.md` for the implementer with the
+   brief and the report path. Ask it to write its changes and test results
+   there and return DONE, DONE_WITH_CONCERNS, BLOCKED, or NEEDS_CONTEXT.
 3. Run it with Bash `run_in_background`:
    `bash <this skill>/scripts/codex-task.sh run <worktree> <dispatch-file> <report-file>`
    It prints Codex's status (DONE / DONE_WITH_CONCERNS / BLOCKED /
@@ -74,14 +83,15 @@ step changes, and only for tasks marked `Executor: codex`:
    test for a feature or fix fails for the intended behaviour, and record the
    baseline result of existing tests for unchanged behaviour. A wrong failure
    reason is a review finding for the fix loop.
-5. Run the normal task review (review package + task reviewer). A Codex task
-   is reviewed by a Claude subagent, so it gets the other model's eyes.
+5. Run the task review. Use a Claude reviewer for a Codex task when
+   available and authorized. Label a controller review as self-review.
 6. Fix rounds 1 to 3: write the findings to a file, then
    `bash <this skill>/scripts/codex-task.sh resume <report-file> <findings-file>`.
-   Rounds 4 and 5 go to a Claude subagent, as SDD's escalation rule says.
+   If SDD is in use, follow its escalation for further rounds. Otherwise
+   reassess the cause before handing the task back to Claude.
 7. **Fallback:** a non-zero exit, no status, a run over 15 minutes, or a
-   second BLOCKED / NEEDS_CONTEXT → re-dispatch the task to a Claude
-   subagent. Ledger: `Ruling: Task N moved codex→claude — <why>`.
+   second BLOCKED / NEEDS_CONTEXT means inspect partial changes and move
+   the task back to Claude. Record the reason and actual executor.
 8. Completion ledger line names the executor:
    `Task N: complete (codex, commits <a>..<b>, review clean)`.
 
@@ -93,10 +103,7 @@ Claude implementer at the same time.
 Without a saved profile, `codex review: on` runs
 `bash <skill>/scripts/codex-review.sh branch <base>` in the background. Finish
 the docs and commit the intended changes before running it. Run this final
-review before `superpowers:finishing-a-development-branch` opens the PR.
-Use `superpowers:receiving-code-review` to verify findings against the code or
-tests. After a fix, rerun affected checks, update affected docs, commit, and
-review the new HEAD.
+review before opening the PR. Follow the shared fix and re-review rules.
 
 Include `Codex review: N findings — A fixed, R rejected (<reasons>)` when a
 Codex review ran, along with the reviewed SHA. If Claude Code settings
