@@ -33,7 +33,8 @@ class AgentRoutingTests(unittest.TestCase):
         binary_dir = self.repo / "bin"
         binary_dir.mkdir()
         self.env = {**os.environ, "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"]}
-        for agent in ("codex", "claude"):
+        self.env.pop("DEV_WORKFLOW_ACPX_REVIEW_SANDBOX", None)
+        for agent in ("codex", "claude", "acpx"):
             path = binary_dir / agent
             path.write_text(STUB, encoding="utf-8")
             path.chmod(0o755)
@@ -166,3 +167,54 @@ class AgentRoutingTests(unittest.TestCase):
         status = self.route("status", "--host", "codex")
         self.assertFalse(status["configured"])
         self.assertFalse(Path(status["config"]).exists())
+
+    def test_acpx_saved_and_one_off_routes(self):
+        saved = self.route(
+            "setup", "--host", "codex", "--implementation", "acpx:gemini"
+        )
+        task = self.route("run", "--host", "codex", "implementation", str(self.brief))
+        self.assertEqual(saved["routes"]["implementation"], "acpx:gemini")
+        self.assertEqual(task["agent"], "acpx")
+        self.assertEqual(task["cwd"], str(self.repo))
+        self.assertEqual(task["args"][-5:], ["--approve-all", "gemini", "exec", "--file", "-"])
+        self.assertIn("Inspect order total behaviour.", task["prompt"])
+        one_off = self.route(
+            "run", "--host", "codex", "--agent", "acpx:custom-agent",
+            "test-author", str(self.brief),
+        )
+        self.assertEqual(one_off["args"][-4:], ["custom-agent", "exec", "--file", "-"])
+        self.assertEqual(self.route("status", "--host", "codex"), saved)
+
+    def test_acpx_review_requires_and_uses_read_only_launcher(self):
+        args = ("run", "--host", "codex", "--agent", "acpx:deepseek-harness",
+                "branch-review", str(self.brief))
+        missing = self.route(*args, check=False)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("DEV_WORKFLOW_ACPX_REVIEW_SANDBOX", missing.stderr)
+        self.assertEqual(missing.stdout, "")
+        # This stub verifies sandbox dispatch and arguments. The launcher
+        # installed by the user supplies the OS-level read-only enforcement.
+        self.env["DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"] = str(self.repo / "bin" / "codex")
+        task = self.route(*args)
+        self.assertEqual(task["agent"], "codex")
+        self.assertEqual(Path(task["args"][0]).name, "acpx")
+        self.assertEqual(task["args"][-6:], [
+            "--approve-reads", "--no-terminal", "deepseek-harness", "exec", "--file", "-",
+        ])
+        self.assertIn("Review read-only", task["prompt"])
+
+    def test_acpx_refuses_checkout_config_and_invalid_aliases(self):
+        (self.repo / ".acpxrc.json").write_text("{}", encoding="utf-8")
+        for worker, message in (
+            ("acpx:gemini", "worktree contains .acpxrc.json"),
+            ("acpx:gemini --flag", "invalid worker"),
+            ("acpx:--help", "invalid worker"),
+        ):
+            with self.subTest(worker=worker):
+                result = self.route(
+                    "run", "--host", "codex", "--agent", worker,
+                    "implementation", str(self.brief), check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")

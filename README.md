@@ -128,3 +128,6 @@ See [SKILL.md](SKILL.md) for the workflow rules,
 [agent routing](references/routing.md) for delegation settings, and
 [Claude Code integration](references/claude-code.md) for optional Superpowers
 steps and the PR review hook.
+
+Use an [ACP worker](references/routing.md#acp-workers) to delegate through
+acpx. Gemini CLI and DeepSeek Harness use the same route format.

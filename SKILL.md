@@ -140,7 +140,7 @@ these three lines below each task's `**Files:**` block:
 ```markdown
 **Reuses:** `path` — what for   (or: none — searched <what>)
 **Tests:** <scenario / how-this-breaks lines this task pins, each with its level>
-**Executor:** <current | native | claude | codex> — <one-line reason>
+**Executor:** <current | native | claude | codex | acpx:NAME> — <one-line reason>
 ```
 
 - **Task 1 is always the test task.** Pin the design's scenarios and

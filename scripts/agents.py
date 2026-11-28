@@ -3,14 +3,19 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 HOSTS = ("codex", "claude", "other")
 WORKERS = ("current", "native", "codex", "claude")
+ACP_ROUTE = re.compile(r"acpx:[a-zA-Z0-9][a-zA-Z0-9_-]*")
+ACP_REVIEW_SANDBOX = "DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"
 WRITE_STAGES = ("test-author", "implementation")
 STAGES = ("plan-review", *WRITE_STAGES, "task-review", "branch-review")
 
@@ -25,8 +30,20 @@ def git_path(flag):
     return Path(result.stdout.strip())
 
 
-def choices(stage):
-    return WORKERS if stage in WRITE_STAGES else (*WORKERS, "off")
+def valid_route(stage, agent):
+    return isinstance(agent, str) and (
+        agent in WORKERS or ACP_ROUTE.fullmatch(agent) is not None
+        or (agent == "off" and stage not in WRITE_STAGES)
+    )
+
+
+def route_argument(parser, option, valid, metavar, **kwargs):
+    def parse(agent):
+        if not valid(agent):
+            raise argparse.ArgumentTypeError(f"invalid worker: {agent!r}")
+        return agent
+
+    parser.add_argument(option, type=parse, metavar=metavar, **kwargs)
 
 
 def read_profiles(path):
@@ -40,7 +57,7 @@ def read_profiles(path):
         if host not in HOSTS or not isinstance(profile, dict):
             raise ValueError(f"Invalid host profile {host!r} in {path}")
         for stage, agent in profile.items():
-            if stage not in STAGES or agent not in choices(stage):
+            if stage not in STAGES or not valid_route(stage, agent):
                 raise ValueError(f"Invalid route for {host}.{stage} in {path}")
     return profiles
 
@@ -87,8 +104,50 @@ def cli_command(agent, writable):
     ]
 
 
+def acpx_review_sandbox():
+    launcher = Path(os.environ.get(ACP_REVIEW_SANDBOX, ""))
+    if not launcher.is_absolute() or not launcher.is_file() or not os.access(launcher, os.X_OK):
+        return None
+    return launcher
+
+
+def run_acpx(agent, writable, worktree, prompt):
+    binary = shutil.which("acpx")
+    if binary is None:
+        raise ValueError("acpx CLI is not installed or is missing from PATH")
+    if os.path.lexists(worktree / ".acpxrc.json"):
+        raise ValueError("Use trusted user acpx config. The worktree contains .acpxrc.json.")
+
+    prefix = []
+    permissions = ["--approve-all"]
+    if not writable:
+        sandbox = acpx_review_sandbox()
+        if sandbox is None:
+            raise ValueError(
+                f"acpx review needs an executable read-only launcher in {ACP_REVIEW_SANDBOX}"
+            )
+        prefix = [str(sandbox)]
+        permissions = ["--approve-reads", "--no-terminal"]
+
+    # Override inherited ACP permissions and MCP servers. The launcher, when
+    # required, protects the checkout from tools implemented inside the agent.
+    with tempfile.TemporaryDirectory(prefix="dev-workflow-acpx-") as scratch:
+        mcp_config = Path(scratch) / "mcp.json"
+        mcp_config.write_text('{"mcpServers":[]}', encoding="utf-8")
+        command = [
+            *prefix, binary, "--cwd", str(worktree), "--format", "text",
+            "--timeout", "870", "--non-interactive-permissions", "fail",
+            "--permission-policy", "{}", "--mcp-config", str(mcp_config),
+            *permissions, agent, "exec", "--file", "-",
+        ]
+        return subprocess.run(
+            command, cwd=worktree, input=prompt, text=True, timeout=900
+        ).returncode
+
+
 def run_stage(args, agent):
-    if agent not in ("codex", "claude"):
+    acpx = ACP_ROUTE.fullmatch(agent)
+    if agent not in ("codex", "claude") and not acpx:
         raise ValueError(f"{args.stage} is set to {agent}; handle it in the controller")
 
     writable = args.stage in WRITE_STAGES
@@ -104,9 +163,12 @@ def run_stage(args, agent):
         + args.brief.read_text(encoding="utf-8")
     )
     print(f"dev-workflow: running {args.stage} with {agent}", file=sys.stderr)
+    worktree = git_path("--show-toplevel")
+    if acpx:
+        return run_acpx(agent.removeprefix("acpx:"), writable, worktree, prompt)
     return subprocess.run(
         cli_command(agent, writable),
-        cwd=git_path("--show-toplevel"),
+        cwd=worktree,
         input=prompt,
         text=True,
         timeout=900,
@@ -120,12 +182,16 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--host", choices=HOSTS, required=True)
     for stage in STAGES:
-        commands.choices["setup"].add_argument(
-            f"--{stage}", dest=stage, choices=choices(stage)
+        route_argument(
+            commands.choices["setup"], f"--{stage}",
+            lambda agent, stage=stage: valid_route(stage, agent),
+            "WORKER", dest=stage,
         )
     run = commands.choices["run"]
-    run.add_argument("--agent", choices=("codex", "claude"),
-                     help="Override the saved route for this invocation")
+    route_argument(
+        run, "--agent", lambda agent: agent in ("codex", "claude") or ACP_ROUTE.fullmatch(agent),
+        "WORKER", help="Override with codex, claude, or acpx:NAME for this invocation",
+    )
     run.add_argument("stage", choices=STAGES)
     run.add_argument("brief", type=Path)
     args = parser.parse_args()
@@ -147,7 +213,8 @@ def main():
             "config": str(path),
             "routes": routes,
             "cli_on_path": {agent: shutil.which(agent) is not None
-                            for agent in ("codex", "claude")},
+                            for agent in ("codex", "claude", "acpx")},
+            "acpx_review_launcher_configured": acpx_review_sandbox() is not None,
         }, indent=2))
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
