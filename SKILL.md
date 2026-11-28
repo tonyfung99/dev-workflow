@@ -173,9 +173,11 @@ Run the relevant existing tests, new regression tests, and required checks.
 Read their output. Leave the rest of the suite to CI unless the repo requires
 it locally or the change needs it.
 
-For behavior that needs a running app, use the repo's executable verification
-skill or existing test harness. Drive the affected UI, API, or CLI entry
-points and assert the resulting behavior and relevant side effects. Capture
+For behavior that needs a running app, first look for the repo's executable
+verification skill or test harness. A direct, repeatable check is enough when
+it can prove the expected outcome. If no targeted check can prove a fast-path
+change, move to the full path. Drive the affected UI, API, or CLI entry points
+and assert the resulting behavior and relevant side effects. Capture
 the action and its result. A screenshot can supplement these assertions.
 See [verification skills](references/verification-skills.md) for creating
 missing coverage and maintaining a verifier when a feature changes.
@@ -243,7 +245,7 @@ The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
   invariants it covers,
 - the verification record from Phase 4, including any failed or blocked checks,
-- the evidence screenshots (or their paths),
+- any screenshots captured (or their paths),
 - the actual reviewer, reviewed commit SHA, findings disposition, and any
   independent review still needed. Report skipped or unavailable review
   explicitly. Follow the repo's review rules when preparing a draft or ready
