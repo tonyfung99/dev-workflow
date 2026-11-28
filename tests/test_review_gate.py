@@ -1,0 +1,255 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+CODEX_STUB = """#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+Path(os.environ["REVIEW_GATE_ARGS"]).write_text(json.dumps(args))
+output_flag = "-o" if "-o" in args else "--output-last-message"
+output = Path(args[args.index(output_flag) + 1])
+behavior = os.environ["REVIEW_GATE_STUB"]
+output.write_text("" if behavior == "empty" else "No material findings.\\n")
+if behavior == "move-head":
+    subprocess.run([
+        "git", "-c", "user.name=Review Gate Test",
+        "-c", "user.email=test@example.invalid",
+        "commit", "--allow-empty", "-qm", "Concurrent commit",
+    ], check=True)
+if behavior == "dirty-worktree":
+    Path("tracked.txt").write_text("Concurrent tracked edit.\\n")
+if behavior == "fail":
+    sys.exit(1)
+"""
+
+GH_STUB = r"""#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from urllib.parse import unquote
+
+args = sys.argv[1:]
+if args[:2] == ["repo", "view"]:
+    repository = os.environ.get("REVIEW_GATE_REPOSITORY", "github.com/owner/repo")
+    hostname, name = repository.split("/", 1)
+    if os.environ.get("GH_REPO") and args[-2:] != ["--", os.environ["GH_REPO"]]:
+        sys.exit("Repository override omitted")
+    print(f"{name}\nhttps://{hostname}/{name}")
+elif args[0] == "api":
+    hostname, name = os.environ.get("REVIEW_GATE_REPOSITORY", "github.com/owner/repo").split("/", 1)
+    if "--hostname" not in args or args[args.index("--hostname") + 1] != hostname:
+        sys.exit("GitHub API hostname mismatch")
+    if not args[-1].startswith(f"repos/{name}/git/ref/heads/"):
+        sys.exit("GitHub API repository mismatch")
+    ref = unquote(args[-1].split("/git/ref/heads/", 1)[1])
+    value = os.environ.get("REVIEW_GATE_PUSHED_HEAD") if ref == "feature" else None
+    if value:
+        print(value)
+    else:
+        subprocess.run(["git", "rev-parse", f"refs/heads/{ref}"], check=True)
+else:
+    sys.exit(1)
+"""
+
+
+class ReviewGateTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = Path(temp.name).resolve()
+        self.repo = directory / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "tracked.txt").write_text("Base.\n", encoding="utf-8")
+        self.git("add", "tracked.txt")
+        self.commit("Base")
+        self.git("switch", "-q", "-c", "feature")
+        self.commit("Feature")
+
+        stub_dir = directory / "bin"
+        stub_dir.mkdir()
+        codex = stub_dir / "codex"
+        codex.write_text(CODEX_STUB, encoding="utf-8")
+        codex.chmod(0o755)
+        gh = stub_dir / "gh"
+        gh.write_text(GH_STUB, encoding="utf-8")
+        gh.chmod(0o755)
+        self.args_log = directory / "review-args.json"
+        self.env = {
+            **os.environ, "PATH": str(stub_dir) + os.pathsep + os.environ["PATH"],
+            "REVIEW_GATE_ARGS": str(self.args_log),
+        }
+        self.reviews = self.repo / ".git" / "codex-reviews"
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def commit(self, message):
+        self.git(
+            "-c", "user.name=Review Gate Test", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-qm", message,
+        )
+
+    def head(self):
+        return self.git("rev-parse", "HEAD")
+
+    def review(self, *args, behavior="success"):
+        return subprocess.run(
+            ["bash", str(SCRIPTS / "codex-review.sh"), *args],
+            cwd=self.repo,
+            env={**self.env, "REVIEW_GATE_STUB": behavior},
+            capture_output=True,
+            text=True,
+        )
+
+    def hook(self, command="gh pr create --head feature --base main --draft", **env):
+        return subprocess.run(
+            ["bash", str(SCRIPTS / "pr-needs-codex-review.sh")],
+            cwd=self.repo,
+            env={**self.env, **env},
+            input=json.dumps({"cwd": str(self.repo), "tool_input": {"command": command}}),
+            capture_output=True,
+            text=True,
+        )
+
+    def test_hook_ignores_unrelated_commands_and_blocks_missing_review(self):
+        self.assertEqual(self.hook("printf '%s\\n' 'gh pr create'").returncode, 0)
+        self.assertEqual(self.hook().returncode, 2)
+
+    def test_review_marker_matches_only_the_reviewed_head(self):
+        reviewed_head = self.head()
+        result = self.review("branch", "main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "No material findings.", (self.reviews / f"{reviewed_head}.md").read_text()
+        )
+        self.assertEqual(self.hook().returncode, 0)
+
+        self.commit("New work after review")
+        self.assertEqual(self.hook().returncode, 2)
+
+    def test_explicit_skip_matches_only_the_skipped_head(self):
+        result = self.review("skip", "Turn Codex review off for this session.")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.hook().returncode, 0)
+
+        self.commit("New work after skip")
+        self.assertEqual(self.hook().returncode, 2)
+
+    def test_hook_compares_checked_out_and_pushed_source(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        for command in ("gh pr create --head main", "gh pr create --draft"):
+            result = self.hook(command)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("use gh pr create --head feature", result.stderr)
+        stale_head = self.git("rev-parse", "main")
+        result = self.hook(REVIEW_GATE_PUSHED_HEAD=stale_head)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Push the reviewed commit", result.stderr)
+
+    def test_review_marker_matches_the_selected_comparison_base(self):
+        self.git("branch", "release")
+        self.commit("More branch work")
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        command = "gh pr create -Hfeature --base=release"
+        result = self.hook(command)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("needs a Codex review against release", result.stderr)
+        self.assertEqual(self.review("branch", "release").returncode, 0)
+        self.assertEqual(self.hook(command).returncode, 0)
+        result = self.hook("gh pr create --head feature")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Specify the target explicitly", result.stderr)
+
+    def test_hook_handles_values_and_rejects_a_second_shell_command(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        good = "gh pr create --body '--head is required' --head feature --base main"
+        self.assertEqual(self.hook(good).returncode, 0)
+        self.assertEqual(self.hook(f'cd "{self.repo}" && {good}').returncode, 0)
+        result = self.hook(good + " && echo done")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Run PR creation as a separate command", result.stderr)
+
+    def test_hook_uses_the_create_repository_and_hostname(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        repository = "ghe.example/owner/fork"
+        result = self.hook(GH_REPO=repository, REVIEW_GATE_REPOSITORY=repository)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.hook("export GH_REPO=owner/fork && gh pr create --head feature")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Run PR creation as a separate command", result.stderr)
+
+    def test_hook_blocks_unsupported_repo_overrides_and_directory_changes(self):
+        commands = (
+            'cd "$REVIEW_GATE_CHECKOUT" && gh pr create --head feature --base main',
+            "GH_REPO=owner/fork gh pr create --head feature --base main",
+            "env GH_REPO=owner/fork gh pr create --head feature --base main",
+            "gh -R owner/fork pr create --head feature --base main",
+            "gh --repo=owner/fork pr create --head feature --base main",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.hook(command, REVIEW_GATE_CHECKOUT=str(self.repo))
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_review_disables_ambient_hooks_and_rules(self):
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+        args = json.loads(self.args_log.read_text())
+        self.assertIn("--ignore-rules", args)
+        self.assertIn("notify=[]", args)
+        self.assertEqual(args[args.index("hooks") - 1], "--disable")
+
+    def test_empty_marker_at_head_does_not_satisfy_hook(self):
+        self.reviews.mkdir()
+        (self.reviews / f"{self.head()}.md").touch()
+
+        self.assertEqual(self.hook().returncode, 2)
+
+    def test_legacy_marker_with_only_a_header_does_not_satisfy_hook(self):
+        self.reviews.mkdir()
+        head = self.head()
+        (self.reviews / f"{head}.md").write_text(
+            f"<!-- codex branch review: base=main head={head} date=2026-11-28 -->\n\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(self.hook().returncode, 2)
+
+    def test_empty_review_does_not_publish_a_marker(self):
+        result = self.review("branch", "main", behavior="empty")
+
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.reviews / f"{self.head()}.md").exists())
+
+    def test_failed_review_does_not_publish_a_marker(self):
+        result = self.review("branch", "main", behavior="fail")
+
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.reviews / f"{self.head()}.md").exists())
+
+    def test_review_refuses_to_publish_if_head_changes(self):
+        started_at = self.head()
+        result = self.review("branch", "main", behavior="move-head")
+
+        self.assertNotEqual(self.head(), started_at)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(list(self.reviews.glob("*.md")))
+
+    def test_review_refuses_to_publish_if_tracked_worktree_changes(self):
+        result = self.review("branch", "main", behavior="dirty-worktree")
+
+        self.assertEqual(self.git("diff", "--name-only"), "tracked.txt")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.reviews / f"{self.head()}.md").exists())
