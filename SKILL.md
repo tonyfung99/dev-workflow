@@ -1,6 +1,6 @@
 ---
 name: dev-workflow
-description: Use for design, test-first implementation, verification, review, and documentation in Codex, Claude Code, or another coding agent. Use when starting a feature, refactor, or bug fix that needs a design choice, configuring dev-workflow delegation, or setting the Claude Code "codex review" or "codex dev" switches.
+description: Route development tasks by scope and risk, then implement, verify, review, and document them in Codex, Claude Code, or another coding agent. Use for features, refactors, bug fixes, explicit dev-workflow commands, and configuring delegation or Claude Code switches.
 ---
 
 # Dev Workflow
@@ -22,7 +22,11 @@ Handle `dev-workflow setup` (including `--session codex-only` and `--repo`) and
 `dev-workflow status` before the starting checks. Follow the matching routing
 procedure and finish the command without starting a development task.
 
-Track one checklist item per phase. Use the host's task tracker when available.
+For `dev-workflow create-verification-skill` or
+`dev-workflow maintain-verification-skill`, follow the named procedure in
+[verification skills](references/verification-skills.md). For
+`dev-workflow refresh-explainer`, follow [explainer refresh](references/explainer.md).
+These commands can run on their own. Apply repo review and delivery rules.
 
 ## Starting
 
@@ -34,8 +38,31 @@ Before Phase 0, check two things, in this order:
    plain words: "What do you want to build, and why?" Give no menu of task
    types.
 
-If both are missing, ask both in one short message. Show the active routing
-and any host switches at the top of the plan in Phase 2.
+If both are missing, ask both in one short message.
+
+## Choose the path
+
+Read the repo guide and inspect the likely entry point and checks before
+classifying the task. State the path and its reason in one line.
+
+- **Fast:** the outcome and approach are clear, the change is local and easy
+  to reverse, and a targeted check can prove it. State the expected outcome
+  and check, then edit in the current session. Add a focused regression test
+  for a behavior change when existing tests do not catch it. Skip Phases 1–3
+  and their plan, delegation, and per-task review. Run Phases 4–5 and follow
+  repo finish rules. Use Phase 6 for docs affected by the change and Phase 7
+  for authorized delivery. Keep required PR review and any registered gate.
+- **Full:** use Phases 0–7 when scope or behavior is unclear, design choices
+  matter, changes cross contracts or subsystems, or the repo flags the surface
+  as risky. Changes to access, data integrity, migrations, or concurrency can
+  qualify even if the diff is one line. Track one item per applicable phase.
+  Show effective agent routes and host switches at the top of the plan.
+
+If new information invalidates the fast criteria, stop further edits, retain
+the diff for inspection, and switch to the full path before continuing.
+Follow any stronger repo requirements on either path. For multi-step work,
+consult the [pstack principles index](references/pstack-principles.md). On a
+fast task, load it only if a principle would inform a concrete decision.
 
 ## Phase 0: Context and setup
 
@@ -65,8 +92,18 @@ follow those as well.
 
 ## Phase 1: Brainstorm
 
-Establish the goal, constraints, and likely approach before planning. The
-short or full design must include these three sections:
+Establish the goal, constraints, and likely approach before planning. Apply
+the drill from `grill-me` when unresolved decisions could change the design:
+read the code, tests, and prior decisions first. Ask about the highest-impact
+unresolved branch, give a recommendation and its trade-off, then use the
+answer to resolve dependent questions. Stop when remaining choices can be
+made within the agreed scope. Capture the decisions and acceptance criteria
+in this design and reuse them in Phase 2. If the design is already settled,
+move straight to the plan.
+
+Write or update the repo's spec for the change. Reuse an existing spec if it
+already captures the approved behavior. Keep the goal, scope, constraints,
+and decisions there. Include these three sections:
 
 ```markdown
 ## Reuses
@@ -130,14 +167,26 @@ the app. Record each task's actual executor, result, and any fallback.
 
 ## Phase 4: Verify
 
-Verify the change with fresh evidence:
-- Run the tests that cover the branch's changes: the tests the tasks name,
-  plus the existing tests of the modules the branch changed. Do not run the
-  whole suite; CI does that. Read the output.
-- Write one line: `Ran: <what>. Not run: <what>, because <why>.`
-- User-visible change: drive the real app through its main scenario once
-  with a browser or Playwright if the host can access the app. Save the
-  screenshot to `<workspace>/evidence/`. If blocked, record why.
+Collect fresh evidence for both the task's acceptance criteria and the repo's
+standing checks. Use the repo guide and feature map to select exact commands.
+Run the relevant existing tests, new regression tests, and required checks.
+Read their output. Leave the rest of the suite to CI unless the repo requires
+it locally or the change needs it.
+
+For behavior that needs a running app, first look for the repo's executable
+verification skill or test harness. A direct, repeatable check is enough when
+it can prove the expected outcome. If no targeted check can prove a fast-path
+change, move to the full path. Drive the affected UI, API, or CLI entry points
+and assert the resulting behavior and relevant side effects. Capture
+the action and its result. A screenshot can supplement these assertions.
+See [verification skills](references/verification-skills.md) for creating
+missing coverage and maintaining a verifier when a feature changes.
+
+Keep one verification record for review and delivery. Record the checked
+revision (or diff), scenario, exact command, observed result, and evidence
+location if any. Report each check as passed, failed, or blocked and give
+the reason for blocked checks. A failed or blocked required check prevents
+reporting the change as verified and ready. Follow the repo's draft rules.
 
 ## Phase 5: Review
 
@@ -160,8 +209,7 @@ enforced across modules, use the existing review to check that guarantee:
 2. Verify substantive findings against the code and relevant tests before
    fixing them. Record why you reject other findings.
 3. After a review fix changes behaviour, tests, or runtime configuration, rerun
-   affected Phase 4 checks. Update the `Ran / Not run` line and refresh any
-   affected browser evidence.
+   affected Phase 4 checks and update the shared verification record.
 
 ## Phase 6: Docs
 
@@ -170,38 +218,44 @@ enforced across modules, use the existing review to check that guarantee:
   `templates/decision-record.md` in `docs/decisions/`. Never edit an old one.
   Supersede it with a new one that links back.
 - **Capability map:** one line per new reusable module, component, or style.
-- **Explainer:** if the repo has `docs/explainer/`, or the user accepted
-  setup in Phase 0, use the repo's `refresh-explainer` skill where available.
-  If the host cannot invoke it, read and follow its repository instructions.
-  If no explainer instructions exist, follow the repo's docs rules and report
-  any refresh left pending. For affected guarantees, check the current code
-  path and the verification evidence.
+- **Explainer:** when the change affects the explainer, or the user accepted
+  setup in Phase 0, follow [explainer refresh](references/explainer.md).
 - No other docs. Do not update old specs or plans. They are history.
 
 ## Phase 7: Finish
 
-Follow the repo's finish and merge rules:
+Follow the repo's finish and merge rules. Resume this phase whenever you
+change an open PR's branch, including follow-up requests in a later turn
+and docs-only commits. For a status-only request, compare the actual pushed
+PR HEAD and comparison base with the review record. Report whether the
+review is complete and still applies.
 
-1. Complete Phase 6 and commit the intended implementation, tests, and docs.
-   Rerun any affected Phase 4 checks if a later change invalidated the evidence.
-2. Run the configured final branch review for the committed HEAD. Supply the
-   base, HEAD SHA, diff, spec, and verification evidence. Verify substantive
-   findings against the code and relevant tests before fixing them. Record why
-   you reject other findings.
-3. If a review fix changes the branch, rerun affected Phase 4 checks, update
-   affected Phase 6 docs, commit the changes, and review the new HEAD. Repeat
-   until the review covers the commit going into the PR, subject to the repo's
-   review rules.
-4. Use the Git or GitHub tools the host provides when authorized. Confirm the
-   review evidence matches the pushed PR head and the selected comparison
-   base before opening the PR.
+1. Complete applicable Phase 6 work and commit the intended implementation,
+   tests, and docs. Rerun affected Phase 4 checks if a change invalidated
+   their evidence.
+2. Check for a completed final review covering the committed HEAD and
+   comparison base. Reuse it only if required findings are resolved. If the
+   review is missing, stale, or incomplete, run or resume the configured
+   review when available. Record a permitted off or skip decision. For a
+   review, supply the base, HEAD SHA, diff, spec, and
+   verification evidence. Verify substantive findings before fixing them
+   and record why you reject other findings.
+3. If a fix changes the branch again, rerun affected checks, update affected
+   docs, commit, and repeat the review check.
+4. Before updating an already-ready PR branch, confirm that required final
+   review covers the commit and comparison base you intend to push. If it
+   is pending or unavailable, hold the update and report the blocker. A
+   draft PR can hold work in progress where the repo allows it. Before
+   opening a ready PR, marking a draft ready, or reporting a PR ready,
+   verify that review covers the actual pushed HEAD and comparison base, or
+   record an off or skip decision that meets the repo's rules.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
   invariants it covers,
-- the `Ran / Not run` line from Phase 4,
-- the evidence screenshots (or their paths),
-- the actual reviewer, reviewed commit SHA, findings disposition, and any
+- the verification record from Phase 4, including any failed or blocked checks,
+- any screenshots captured (or their paths),
+- the actual reviewer, reviewed commit SHA, comparison base, findings disposition, and any
   independent review still needed. Report skipped or unavailable review
   explicitly. Follow the repo's review rules when preparing a draft or ready
   PR.

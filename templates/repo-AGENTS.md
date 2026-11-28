@@ -13,6 +13,9 @@ this repo only. Keep it under about 120 lines: it is an index, not a manual.
 | E2E tests | |
 | Lint / typecheck | |
 
+For executable verification, link the project skill or feature map here
+when one exists. Record repo-wide required checks with their exact commands.
+
 ## Capability map
 
 Check here before you write a helper, client, component, or style. One line
