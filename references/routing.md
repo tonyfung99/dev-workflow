@@ -55,7 +55,8 @@ Use `dev-workflow setup --repo` when the user wants to persist the choices.
 
 Use `current` for the controller, `native` for a fresh subagent on the current
 host when authorized and available, or `codex` / `claude` for an external CLI
-session. `off` is valid for review stages. It turns off that optional review
+session. Use `acpx:NAME` for an ACP worker registered with acpx. `off` is
+valid for review stages. It turns off that optional review
 step and does not replace a requirement in the target repo.
 
 For example, a Codex profile can delegate reviews to Claude and a Claude
@@ -65,6 +66,42 @@ profile can delegate implementation and reviews to Codex:
 python3 <skill>/scripts/agents.py setup --host codex --plan-review claude --branch-review claude
 python3 <skill>/scripts/agents.py setup --host claude --test-author codex --implementation codex --branch-review codex
 ```
+
+## ACP workers
+
+Install [acpx](https://acpx.sh/install.html) and sign in to the selected
+agent on the machine running the workflow. Use acpx's built-in names or
+add aliases to your user config at `~/.acpx/config.json`. The dispatcher
+uses the user config for aliases and refuses a worktree with an
+`.acpxrc.json` because that file can override executable commands.
+
+```bash
+python3 <skill>/scripts/agents.py setup --host codex --implementation acpx:gemini
+python3 <skill>/scripts/agents.py setup --host codex --branch-review acpx:deepseek-harness
+```
+
+The development route runs a fresh acpx session with tool approvals for
+the approved task. Use it with a trusted adapter and worktree. The
+controller verifies the result and owns commits and delivery.
+
+For any ACP review stage, set `DEV_WORKFLOW_ACPX_REVIEW_SANDBOX` to an
+absolute path to a trusted executable launcher. It receives the acpx
+executable and arguments, inherits the worktree as its working directory,
+and must preserve stdin, stdout, and the exit code. It must make the
+checkout and Git metadata read-only for acpx, the agent, and its
+subprocesses. An OS sandbox or a container with read-only mounts can
+provide this. Allow the sandbox access to the agent credentials, any
+required runtime state, and provider connection. Test the launcher by
+checking that it rejects a write to a disposable checkout before using it
+for reviews.
+
+The dispatcher also approves only ACP reads and disables the ACP terminal
+for reviews. These controls cover requests made through the protocol.
+The launcher enforces the boundary for agent-native tools. When a launcher
+is missing, the ACP review fails without starting the agent. Keep the
+existing Codex or Claude review route until the launcher is configured.
+Status reports whether acpx and a launcher are present. Sign-in and
+working sandbox permissions require a live check.
 
 ## During development
 
@@ -82,9 +119,10 @@ Run an external stage with its brief from the active worktree:
 python3 <skill>/scripts/agents.py run --host <host> <stage> <brief.md>
 ```
 
-For an external stage chosen only for the session, pass `--agent codex` or
-`--agent claude` on that run. This selects the worker without changing the
-saved profile. Handle `current`, `native`, and `off` in the controller.
+For an external stage chosen only for the session, pass `--agent codex`,
+`--agent claude`, or `--agent acpx:NAME` on that run. This selects the
+worker without changing the saved profile. Handle `current`, `native`,
+and `off` in the controller.
 
 Use hyphens for stage names as in the setup flags. Capture the result in the
 task record. Write review briefs with the relevant spec or diff and evidence.
