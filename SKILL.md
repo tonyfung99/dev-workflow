@@ -224,29 +224,34 @@ enforced across modules, use the existing review to check that guarantee:
 
 ## Phase 7: Finish
 
-Follow the repo's finish and merge rules:
+Follow the repo's finish and merge rules. Resume this phase whenever you
+change an open PR's branch, including follow-up requests in a later turn
+and docs-only commits. For a status-only request, check whether review still
+covers the current revision and report its status.
 
 1. Complete applicable Phase 6 work and commit the intended implementation,
-   tests, and docs.
-   Rerun any affected Phase 4 checks if a later change invalidated the evidence.
-2. Run the configured final branch review for the committed HEAD. Supply the
-   base, HEAD SHA, diff, spec, and verification evidence. Verify substantive
-   findings against the code and relevant tests before fixing them. Record why
-   you reject other findings.
-3. If a review fix changes the branch, rerun affected Phase 4 checks, update
-   affected Phase 6 docs, commit the changes, and review the new HEAD. Repeat
-   until the review covers the commit going into the PR, subject to the repo's
-   review rules.
-4. Use the Git or GitHub tools the host provides when authorized. Confirm the
-   review evidence matches the pushed PR head and the selected comparison
-   base before opening the PR.
+   tests, and docs. Rerun affected Phase 4 checks if a change invalidated
+   their evidence.
+2. Check the committed HEAD and the comparison base against the recorded
+   review. If either differs or there is no record, run the configured
+   final branch review. Supply the base, HEAD SHA, diff, spec, and
+   verification evidence. Verify substantive findings before fixing them
+   and record why you reject other findings.
+3. If a fix changes the branch again, rerun affected checks, update affected
+   docs, commit, and repeat the review check.
+4. Before opening a ready PR, marking a draft ready, or reporting an updated
+   PR ready, confirm the review covers the actual pushed HEAD and comparison
+   base. If a required review is pending or unavailable, report that
+   explicitly and follow the repo's delivery rules. A draft PR can hold work
+   in progress where the repo allows it. Draft status does not satisfy the
+   final review.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
   invariants it covers,
 - the verification record from Phase 4, including any failed or blocked checks,
 - any screenshots captured (or their paths),
-- the actual reviewer, reviewed commit SHA, findings disposition, and any
+- the actual reviewer, reviewed commit SHA, comparison base, findings disposition, and any
   independent review still needed. Report skipped or unavailable review
   explicitly. Follow the repo's review rules when preparing a draft or ready
   PR.
