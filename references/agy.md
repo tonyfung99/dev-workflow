@@ -8,17 +8,34 @@ that uses the review gate or final review route.
 
 ## Routing and presets
 
-- Use `--host agy` with `python3 <skill>/scripts/agents.py` for saved
-  per-repository profiles.
-- Without a saved profile or session override, `agy` works locally (`current`)
+`agy` works in all three roles:
+
+- **Controller (master):** use `--host agy` with
+  `python3 <skill>/scripts/agents.py` for saved per-repository profiles.
+  Without a saved profile or session override, `agy` works locally (`current`)
   and labels its own review as `self-review`.
-- For cross-model review (Gemini implementing, Codex or Claude reviewing):
+- **External worker (`test-author`, `implementation`):** any controller
+  (`codex`, `claude`, `agy`, or `other`) can route write stages to `agy`. The
+  dispatcher runs `agy` headless in `--mode accept-edits --sandbox` with
+  `proceed-in-sandbox`, non-workspace access off, slash commands disabled, and
+  MCP/network actions denied.
+- **External reviewer (`plan-review`, `task-review`, `branch-review`):** any
+  controller can route review stages to `agy`. The dispatcher runs `agy`
+  headless with slash commands disabled and session-only `--settings` denying
+  `write_file(*)`, `command(*)`, `mcp(*)`, and URL actions. Include the diff in
+  the review brief because the `agy` review worker has no shell.
+
+Examples:
 
 ```bash
+# agy as controller, Codex as independent reviewer
 python3 <skill>/scripts/agents.py setup --host agy --plan-review codex --branch-review codex
+
+# Claude Code or Codex as controller, agy as worker and/or reviewer
+python3 <skill>/scripts/agents.py setup --host claude --implementation agy --branch-review agy
 ```
 
-- For native same-host separation in the current session, use
+- For native same-host separation in the current `agy` session, use
   `dev-workflow setup --session agy-only`. It overrides all five stages to
   `native` using fresh `invoke_subagent` sessions without falling through to
   external CLIs.

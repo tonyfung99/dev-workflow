@@ -13,7 +13,8 @@ import tempfile
 
 
 HOSTS = ("codex", "claude", "agy", "other")
-WORKERS = ("current", "native", "codex", "claude")
+EXTERNAL_CLIS = ("codex", "claude", "agy")
+WORKERS = ("current", "native", *EXTERNAL_CLIS)
 ACP_ROUTE = re.compile(r"acpx:[a-zA-Z0-9][a-zA-Z0-9_-]*")
 ACP_REVIEW_SANDBOX = "DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"
 WRITE_STAGES = ("test-author", "implementation")
@@ -96,6 +97,25 @@ def cli_command(agent, writable):
             "--ignore-rules", "-",
         ]
 
+    if agent == "agy":
+        deny = ["mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
+        settings = {
+            "disableSlashCommands": True,
+            "allowNonWorkspaceAccess": False,
+            "toolPermission": "proceed-in-sandbox" if writable else "request-review",
+            "permissions": {
+                "deny": deny if writable else ["write_file(*)", "command(*)", *deny],
+            },
+        }
+        command = [
+            binary, "--input-format", "text", "--output-format", "text",
+            "--disable-slash-commands", "--print-timeout", "870s",
+        ]
+        if writable:
+            settings["enableTerminalSandbox"] = True
+            command.extend(["--mode", "accept-edits", "--sandbox"])
+        return [*command, "--settings", json.dumps(settings, separators=(",", ":"))]
+
     permission_mode = "acceptEdits" if writable else "plan"
     tools = "Read,Glob,Grep,Edit,Write" if writable else "Read,Glob,Grep"
     return [
@@ -147,7 +167,7 @@ def run_acpx(agent, writable, worktree, prompt):
 
 def run_stage(args, agent):
     acpx = ACP_ROUTE.fullmatch(agent)
-    if agent not in ("codex", "claude") and not acpx:
+    if agent not in EXTERNAL_CLIS and not acpx:
         raise ValueError(f"{args.stage} is set to {agent}; handle it in the controller")
 
     writable = args.stage in WRITE_STAGES
@@ -189,8 +209,8 @@ def main():
         )
     run = commands.choices["run"]
     route_argument(
-        run, "--agent", lambda agent: agent in ("codex", "claude") or ACP_ROUTE.fullmatch(agent),
-        "WORKER", help="Override with codex, claude, or acpx:NAME for this invocation",
+        run, "--agent", lambda agent: agent in EXTERNAL_CLIS or ACP_ROUTE.fullmatch(agent),
+        "WORKER", help="Override with codex, claude, agy, or acpx:NAME for this invocation",
     )
     run.add_argument("stage", choices=STAGES)
     run.add_argument("brief", type=Path)
@@ -213,7 +233,7 @@ def main():
             "config": str(path),
             "routes": routes,
             "cli_on_path": {agent: shutil.which(agent) is not None
-                            for agent in ("codex", "claude", "acpx")},
+                            for agent in (*EXTERNAL_CLIS, "acpx")},
             "acpx_review_launcher_configured": acpx_review_sandbox() is not None,
         }, indent=2))
         return 0

@@ -62,18 +62,18 @@ Use `dev-workflow setup --repo` when the user wants to persist the choices.
 | Final branch review | `--branch-review` | `current` |
 
 Use `current` for the controller, `native` for a fresh subagent on the current
-host when authorized and available, or `codex` / `claude` for an external CLI
-session. Use `acpx:NAME` for an ACP worker registered with acpx. `off` is
-valid for review stages. It turns off that optional review
-step and does not replace a requirement in the target repo.
+host when authorized and available, or `codex` / `claude` / `agy` for an
+external CLI session. Use `acpx:NAME` for an ACP worker registered with acpx.
+`off` is valid for review stages. It turns off that optional review step and
+does not replace a requirement in the target repo.
 
-For example, a Codex profile can delegate reviews to Claude, a Claude profile
-can delegate implementation and reviews to Codex, and an `agy` profile can
-delegate plan and branch reviews to Codex:
+For example, a Codex profile can delegate reviews to Claude or `agy`, a Claude
+profile can delegate implementation and reviews to Codex or `agy`, and an `agy`
+profile can delegate plan and branch reviews to Codex:
 
 ```bash
-python3 <skill>/scripts/agents.py setup --host codex --plan-review claude --branch-review claude
-python3 <skill>/scripts/agents.py setup --host claude --test-author codex --implementation codex --branch-review codex
+python3 <skill>/scripts/agents.py setup --host codex --plan-review claude --branch-review agy
+python3 <skill>/scripts/agents.py setup --host claude --test-author codex --implementation agy --branch-review codex
 python3 <skill>/scripts/agents.py setup --host agy --plan-review codex --branch-review codex
 ```
 
@@ -130,20 +130,24 @@ python3 <skill>/scripts/agents.py run --host <host> <stage> <brief.md>
 ```
 
 For an external stage chosen only for the session, pass `--agent codex`,
-`--agent claude`, or `--agent acpx:NAME` on that run. This selects the
-worker without changing the saved profile. Handle `current`, `native`,
-and `off` in the controller.
+`--agent claude`, `--agent agy`, or `--agent acpx:NAME` on that run. This
+selects the worker without changing the saved profile. Handle `current`,
+`native`, and `off` in the controller.
 
 Use hyphens for stage names as in the setup flags. Capture the result in the
 task record. Write review briefs with the relevant spec or diff and evidence.
-Claude review workers can read files. Include the diff in their brief because
-the Claude review worker has no shell. For a Claude Code branch protected by
+Claude and `agy` review workers can read files. Include the diff in their brief
+because neither review worker has a shell. For a Claude Code branch protected by
 the existing Codex PR hook, follow the Claude integration.
 
 Keep review read-only. External Codex reviews run with a read-only shell
 sandbox and disable MCP servers, apps, plugins, hooks, and legacy notifications.
 They skip user and project command rules for the review subprocess. Managed
-requirements still apply. Report who authored the change and who reviewed it.
+requirements still apply. External `agy` reviews run headless with slash
+commands disabled and session-only `--settings` rules denying `write_file(*)`,
+`command(*)`, `mcp(*)`, and URL actions (while `agy` write stages run in
+`accept-edits` mode with `--sandbox` and `proceed-in-sandbox`). Report who
+authored the change and who reviewed it.
 A fresh session of the same agent is a separate-context review, while a
 different agent may provide a different model. Use `self-review` when the
 controller reviews its own work.

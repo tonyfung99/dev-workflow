@@ -34,7 +34,7 @@ class AgentRoutingTests(unittest.TestCase):
         binary_dir.mkdir()
         self.env = {**os.environ, "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"]}
         self.env.pop("DEV_WORKFLOW_ACPX_REVIEW_SANDBOX", None)
-        for agent in ("codex", "claude", "acpx"):
+        for agent in ("codex", "claude", "agy", "acpx"):
             path = binary_dir / agent
             path.write_text(STUB, encoding="utf-8")
             path.chmod(0o755)
@@ -100,7 +100,7 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertEqual(lock.read_text(), "Next writer owns this lock.")
 
     def test_dispatches_both_directions_with_stage_permissions(self):
-        for host, agent in (("codex", "claude"), ("claude", "codex")):
+        for host, agent in (("codex", "claude"), ("claude", "codex"), ("codex", "agy"), ("claude", "agy")):
             self.route(
                 "setup", "--host", host,
                 "--branch-review", agent, "--implementation", agent,
@@ -125,6 +125,37 @@ class AgentRoutingTests(unittest.TestCase):
                         else:
                             self.assertNotIn("mcp_servers={}", task["args"])
                             self.assertNotIn("--ignore-rules", task["args"])
+                    elif agent == "agy":
+                        self.assertIn("--disable-slash-commands", task["args"])
+                        self.assertEqual(
+                            task["args"][task["args"].index("--input-format") + 1], "text"
+                        )
+                        self.assertEqual(
+                            task["args"][task["args"].index("--output-format") + 1], "text"
+                        )
+                        settings = json.loads(
+                            task["args"][task["args"].index("--settings") + 1]
+                        )
+                        self.assertFalse(settings["allowNonWorkspaceAccess"])
+                        self.assertTrue(settings["disableSlashCommands"])
+                        deny = settings["permissions"]["deny"]
+                        self.assertIn("mcp(*)", deny)
+                        self.assertIn("read_url(*)", deny)
+                        if stage == "branch-review":
+                            self.assertEqual(settings["toolPermission"], "request-review")
+                            self.assertIn("write_file(*)", deny)
+                            self.assertIn("command(*)", deny)
+                            self.assertNotIn("--sandbox", task["args"])
+                            self.assertNotIn("--mode", task["args"])
+                        else:
+                            self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
+                            self.assertTrue(settings["enableTerminalSandbox"])
+                            self.assertNotIn("write_file(*)", deny)
+                            self.assertNotIn("command(*)", deny)
+                            self.assertIn("--sandbox", task["args"])
+                            self.assertEqual(
+                                task["args"][task["args"].index("--mode") + 1], "accept-edits"
+                            )
                     else:
                         mode = "plan" if stage == "branch-review" else "acceptEdits"
                         self.assertIn(mode, task["args"])
@@ -253,3 +284,13 @@ class AgentRoutingTests(unittest.TestCase):
         )
         self.assertNotEqual(native_impl.returncode, 0)
         self.assertIn("handle it in the controller", native_impl.stderr)
+
+        self.assertTrue(initial["cli_on_path"]["agy"])
+        one_off = self.route(
+            "run", "--host", "claude", "--agent", "agy",
+            "plan-review", str(self.brief),
+        )
+        self.assertEqual(one_off["agent"], "agy")
+        settings = json.loads(one_off["args"][one_off["args"].index("--settings") + 1])
+        self.assertIn("write_file(*)", settings["permissions"]["deny"])
+        self.assertIn("command(*)", settings["permissions"]["deny"])
