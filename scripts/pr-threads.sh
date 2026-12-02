@@ -3,7 +3,7 @@
 #   bash pr-threads.sh <pr-number> [--wait <minutes>] [--repo owner/name]
 # --wait: first sleep until <minutes> have passed since the head commit was pushed,
 #         so review bots (Codex connector, Cursor Bugbot) have time to post. Default 0.
-# Exit 0: no unresolved threads and CI finished green. Exit 1: threads open or CI not green.
+# Exit 0: no unresolved threads, and CI finished green (or the repo runs no checks). Exit 1: threads open or CI not green.
 # Exit 2: usage or GitHub error.
 set -uo pipefail
 
@@ -58,5 +58,6 @@ for t in open_:
     who, path, line, url = c["author"]["login"], c["path"], c["line"], c["url"]
     print(f"- [{tag}] {who} {path}:{line} replies={replies} :: {body[:160]}")
     print(f"  {url}")
-sys.exit(0 if not open_ and ci == "SUCCESS" else 1)
+# NONE: the repo runs no checks on this head, which counts as passing.
+sys.exit(0 if not open_ and ci in ("SUCCESS", "NONE") else 1)
 '
