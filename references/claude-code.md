@@ -116,6 +116,15 @@ record against the proposed comparison. This local hook covers a direct
 `gh pr create` command from the source checkout with the repository and
 authentication already set in the environment.
 
+After `gh pr create` or any later push, run
+`bash <skill>/scripts/pr-threads.sh <pr> --wait 10` with `run_in_background`.
+It sleeps until 10 minutes after the head was pushed. While it waits, do other
+work or end the turn; its completion wakes you. Then triage every listed
+thread (SKILL.md Phase 7, step 5), and loop until it exits 0. A session that
+starts sub-sessions applies the same gate to each sub-session's PR. Before you
+report such a PR as ready, run the script yourself rather than trusting the
+sub-session's report.
+
 When the user explicitly turns Codex review off for the session, record their
 words using `bash <skill>/scripts/codex-review.sh skip "<the user's words>"`.
 Run it for the final HEAD. A new commit requires a fresh marker while the

@@ -249,6 +249,23 @@ review is complete and still applies.
    opening a ready PR, marking a draft ready, or reporting a PR ready,
    verify that review covers the actual pushed HEAD and comparison base, or
    record an off or skip decision that meets the repo's rules.
+5. **The PR's own review threads gate the finish.** After every push to an
+   open PR (the first push included), wait for the review bots, then run
+   `bash <skill>/scripts/pr-threads.sh <pr> --wait 10`. It lists every
+   unresolved review thread and the CI state on the head. For each thread:
+   - verify it against the code;
+   - fix the real ones, with a test for a data, guard or permission bug;
+   - reply with the fix commit or the reason it is not a bug;
+   - resolve the thread.
+
+   Push, then run the script again. Repeat until it exits 0: no unresolved
+   threads, and CI green on the head. Stop the task here, not earlier. Do
+   not report the PR as ready, hand it back, or end the task while any
+   thread is unresolved or CI is red. Threads from a human reviewer get a
+   reply; resolve them only when the fix is in or the reviewer agrees. If
+   you cannot settle a thread (it needs a product decision, or the bot is
+   wrong and the reason is not clear-cut), report that thread to the user
+   and leave it open.
 
 The PR body includes:
 - scenario → test mapping, with each test's level and the affected repo
@@ -269,6 +286,8 @@ The PR body includes:
 | "A delegated report means the task passed" | The controller checks the actual diff and test output. |
 | "The current agent reviewed its own work, so review was independent" | Record self-review explicitly. |
 | "Nothing reusable exists" | Document the search and the relevant modules. |
+| "The PR is open, so the task is done" | Review bots post minutes later. Run `pr-threads.sh --wait 10`; the task ends at zero unresolved threads and green CI. |
+| "That bot comment is minor, I'll leave it" | Every thread gets a fix or a reasoned reply, then gets resolved. |
 
 ## Files
 
@@ -276,5 +295,6 @@ The PR body includes:
 - `scripts/codex-task.sh`: run or resume Codex for one SDD task.
 - `scripts/codex-review.sh`: plan review, branch review, or skip marker.
 - `scripts/pr-needs-codex-review.sh`: the PreToolUse hook on `gh pr create`.
+- `scripts/pr-threads.sh`: list a PR's unresolved review threads and its CI state; it exits 0 only when there are none and CI is green.
 - `templates/repo-AGENTS.md`: per-repo guide (commands, capability map, docs map, risky paths).
 - `templates/decision-record.md`: decision record shape.
