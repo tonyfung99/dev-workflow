@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 
-HOSTS = ("codex", "claude", "other")
+HOSTS = ("codex", "claude", "agy", "other")
 WORKERS = ("current", "native", "codex", "claude")
 ACP_ROUTE = re.compile(r"acpx:[a-zA-Z0-9][a-zA-Z0-9_-]*")
 ACP_REVIEW_SANDBOX = "DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"

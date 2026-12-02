@@ -1,7 +1,8 @@
 # Configure agent routing
 
 Run `python3 <skill>/scripts/agents.py` from the target Git worktree. A
-repository has separate profiles for Codex, Claude Code, and other hosts.
+repository has separate profiles for Codex, Claude Code, Antigravity (`agy`),
+and other hosts.
 Profiles live in `dev-workflow-agents.json` in the Git common directory, so
 they are shared by the repository's worktrees. Set up a profile in each clone
 where you want external delegation.
@@ -26,6 +27,13 @@ use the current Codex agent and label its own review as self-review. Do not
 fall through to an external CLI from the saved profile. This preset requires
 a Codex controller.
 
+In Antigravity (`agy`), `dev-workflow setup --session agy-only` overrides all
+five stages to `native`. The current `agy` session is the controller. Use fresh
+`invoke_subagent` sessions (`self` for write tasks one at a time, read-only
+`research` for reviews). If native subagents are unavailable, use the current
+`agy` agent and label its own review as self-review. Do not fall through to an
+external CLI from the saved profile. This preset requires an `agy` controller.
+
 Use `setup --session clear` to drop the current overrides. For
 `dev-workflow status`, show the effective routes and their sources. Use the
 CLI status output for the saved profile and external CLI availability, and
@@ -35,9 +43,9 @@ combine it with session state in the conversation.
 
 Use `dev-workflow setup --repo` when the user wants to persist the choices.
 
-1. Identify the controller as `codex`, `claude`, or `other`. Read its profile
-   with `python3 <skill>/scripts/agents.py status --host <host>`. Use another
-   host's profile only when the user specifically asks to edit it.
+1. Identify the controller as `codex`, `claude`, `agy`, or `other`. Read its
+   profile with `python3 <skill>/scripts/agents.py status --host <host>`. Use
+   another host's profile only when the user specifically asks to edit it.
 2. Map the user's preferences to the five stages below. If the user gave no
    routing choices, ask whether to keep work local or which agent to use for
    implementation and review. Preserve existing choices they do not mention.
@@ -59,12 +67,14 @@ session. Use `acpx:NAME` for an ACP worker registered with acpx. `off` is
 valid for review stages. It turns off that optional review
 step and does not replace a requirement in the target repo.
 
-For example, a Codex profile can delegate reviews to Claude and a Claude
-profile can delegate implementation and reviews to Codex:
+For example, a Codex profile can delegate reviews to Claude, a Claude profile
+can delegate implementation and reviews to Codex, and an `agy` profile can
+delegate plan and branch reviews to Codex:
 
 ```bash
 python3 <skill>/scripts/agents.py setup --host codex --plan-review claude --branch-review claude
 python3 <skill>/scripts/agents.py setup --host claude --test-author codex --implementation codex --branch-review codex
+python3 <skill>/scripts/agents.py setup --host agy --plan-review codex --branch-review codex
 ```
 
 ## ACP workers

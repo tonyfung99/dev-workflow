@@ -1,0 +1,49 @@
+# Antigravity (`agy`) integration
+
+For a full task in Antigravity (`agy` CLI, Antigravity 2.0 desktop app, or
+Antigravity IDE), use the shared dev-workflow phases in `SKILL.md` as the
+authority and map each phase onto Antigravity's native tools instead of
+duplicating them. On the fast path, skip this file except when delivering a PR
+that uses the review gate or final review route.
+
+## Routing and presets
+
+- Use `--host agy` with `python3 <skill>/scripts/agents.py` for saved
+  per-repository profiles.
+- Without a saved profile or session override, `agy` works locally (`current`)
+  and labels its own review as `self-review`.
+- For cross-model review (Gemini implementing, Codex or Claude reviewing):
+
+```bash
+python3 <skill>/scripts/agents.py setup --host agy --plan-review codex --branch-review codex
+```
+
+- For native same-host separation in the current session, use
+  `dev-workflow setup --session agy-only`. It overrides all five stages to
+  `native` using fresh `invoke_subagent` sessions without falling through to
+  external CLIs.
+
+## Phase mapping
+
+| Phase | Antigravity native aid |
+|---|---|
+| 1. Brainstorm | Use `research` (read-only subagent) for broad codebase scans, `ask_question` for high-impact design branches, or recommend `/grill-me` when requirements are open. |
+| 2. Plan | Write the plan to a Markdown artifact or repo spec path, track phases with `update_steps`, or recommend `/plan`. In `agy` CLI there is no desktop Proceed button: ask the user to reply or inspect with `/artifact`. |
+| 3. Implement | Run one write task at a time in the active worktree. For `native` write stages, call `invoke_subagent` with `TypeName: "self"` and `Workspace: "inherit"`. Use `Workspace: "share"` or `"branch"` only for isolated parallel work, and integrate edits before killing the subagent. |
+| 4. Verify | Run checks with `run_command`; long commands finish asynchronously and wake the agent automatically (never poll in a loop). Use the repo's verification harness or `/browser` for browser-only acceptance scenarios. |
+| 5. Review | For `native` reviews, launch a fresh read-only `research` subagent (`TypeName: "research"`) so the reviewer sees only the brief, diff, and files without editing anything, and label it as separate-context review. Use `codex` or `claude` via `agents.py` for cross-model review, or `self-review` when the controller reviews its own work. |
+| 7. Finish | Wait for CI or PR review bots with `schedule` (one-shot timer) rather than a shell `sleep` loop. When the PR review hook is enabled, run `codex-review.sh branch <remote-base>` (or `skip`) before `gh pr create`. |
+
+## PR review gate (`hooks.json`)
+
+`scripts/pr-needs-codex-review.sh` detects Antigravity `PreToolUse` JSON on
+stdin (`hookEventName: "PreToolUse"` / `toolCall.name == "run_command"`) and
+returns `{"decision":"allow"}` or `{"decision":"deny","reason":"..."}` on
+stdout. Unrelated commands and non-`run_command` tools return `"allow"`, which
+delegates to Antigravity's normal permission policy.
+
+To enforce the review gate before `gh pr create` in a project or globally,
+merge [templates/agy-hooks.json](../templates/agy-hooks.json) into
+`.agents/hooks.json` (project) or `~/.gemini/config/hooks.json` (global),
+adjusting the path to `scripts/pr-needs-codex-review.sh` if the skill is
+installed elsewhere.

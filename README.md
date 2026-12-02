@@ -1,8 +1,8 @@
 # dev-workflow
 
-A development skill for Codex and Claude Code. It keeps small fixes quick and
-uses a reviewed spec, test-first plan, and configured reviews for larger or
-riskier changes.
+A development skill for Codex, Claude Code, and Antigravity (`agy`). It keeps
+small fixes quick and uses a reviewed spec, test-first plan, and configured
+reviews for larger or riskier changes.
 
 ## 1. Choose a path and review the plan
 
@@ -112,22 +112,26 @@ decision at hand.
 
 ## Start a task or run a command
 
-From your target repo, invoke `$dev-workflow` in Codex or `/dev-workflow` in
-Claude Code. Follow it with your request or one of these commands.
+From your target repo, invoke `$dev-workflow` in Codex, `/dev-workflow` in
+Claude Code, or ask for `dev-workflow` in Antigravity (`agy`). Follow it with
+your request or one of these commands.
 
 | Command after the skill name | Use it to |
 | --- | --- |
 | `status` | See which agent handles each development and review stage. |
 | `setup --session codex-only` | Route eligible stages to Codex native agents for this Codex conversation. |
+| `setup --session agy-only` | Route eligible stages to Antigravity native subagents for this `agy` conversation. |
 | `setup --repo` | Save agent choices for this clone. |
 | `create-verification-skill` | Add a repo-local verifier when an app journey lacks a runnable check. |
 | `maintain-verification-skill` | Run the feature map and fix stale verifier docs or checks. |
 | `refresh-explainer` | Refresh an explainer using the repo's instructions. |
 
 See [SKILL.md](SKILL.md) for the workflow rules,
-[agent routing](references/routing.md) for delegation settings, and
+[agent routing](references/routing.md) for delegation settings,
 [Claude Code integration](references/claude-code.md) for optional Superpowers
-steps and the PR review hook.
+steps and the Claude Code PR hook, and
+[Antigravity integration](references/agy.md) for `agy` phase mapping and
+[templates/agy-hooks.json](templates/agy-hooks.json).
 
 Use an [ACP worker](references/routing.md#acp-workers) to delegate through
 acpx. Gemini CLI and DeepSeek Harness use the same route format.

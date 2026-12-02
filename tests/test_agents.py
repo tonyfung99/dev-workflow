@@ -218,3 +218,38 @@ class AgentRoutingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
+
+    def test_agy_host_profile_and_cross_model_dispatch(self):
+        initial = self.route("status", "--host", "agy")
+        self.assertFalse(initial["configured"])
+        self.assertEqual(initial["host"], "agy")
+        self.assertEqual(initial["routes"]["branch-review"], "current")
+
+        self.route("setup", "--host", "codex", "--branch-review", "off")
+        saved = self.route(
+            "setup", "--host", "agy",
+            "--plan-review", "codex",
+            "--branch-review", "claude",
+            "--implementation", "native",
+        )
+        self.assertTrue(saved["configured"])
+        self.assertEqual(saved["routes"]["plan-review"], "codex")
+        self.assertEqual(saved["routes"]["branch-review"], "claude")
+        self.assertEqual(saved["routes"]["implementation"], "native")
+        self.assertEqual(
+            self.route("status", "--host", "codex")["routes"]["branch-review"], "off"
+        )
+
+        plan_review = self.route("run", "--host", "agy", "plan-review", str(self.brief))
+        self.assertEqual(plan_review["agent"], "codex")
+        self.assertIn("read-only", plan_review["args"])
+
+        branch_review = self.route("run", "--host", "agy", "branch-review", str(self.brief))
+        self.assertEqual(branch_review["agent"], "claude")
+        self.assertIn("plan", branch_review["args"])
+
+        native_impl = self.route(
+            "run", "--host", "agy", "implementation", str(self.brief), check=False
+        )
+        self.assertNotEqual(native_impl.returncode, 0)
+        self.assertIn("handle it in the controller", native_impl.stderr)
