@@ -310,12 +310,19 @@ class AgentRoutingTests(unittest.TestCase):
         head = git("rev-parse", "HEAD")
         merge_base = git("merge-base", head, base_branch)
 
-        # --base is rejected on non-branch-review stages
-        wrong_stage = self.route(
-            "run", "--host", "codex", "--agent", "agy",
-            "--base", base_branch, "plan-review", str(self.brief), check=False,
-        )
-        self.assertNotEqual(wrong_stage.returncode, 0)
+        # --base is rejected on non-branch-review stages and when empty
+        for bad_args in (
+            ("--base", base_branch, "plan-review"),
+            ("--base", "", "plan-review"),
+            ("--base", "", "branch-review"),
+            ("--base", "   ", "branch-review"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                bad = self.route(
+                    "run", "--host", "codex", "--agent", "agy",
+                    *bad_args, str(self.brief), check=False,
+                )
+                self.assertNotEqual(bad.returncode, 0)
 
         # Dirty tracked worktree refuses to publish marker
         (self.repo / "tracked.txt").write_text("Uncommitted.\n", encoding="utf-8")
@@ -326,9 +333,31 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertNotEqual(dirty.returncode, 0)
         marker = self.repo / ".git" / "codex-reviews" / f"{head}.md"
         self.assertFalse(marker.exists())
+        git("checkout", "--", "tracked.txt")
+
+        # Refusal paths during review: failure, empty output, concurrent dirty edit, moved HEAD
+        agy_bin = self.repo / "bin" / "agy"
+        original_stub = agy_bin.read_text(encoding="utf-8")
+        for label, stub_body in (
+            ("fail", "#!/usr/bin/env python3\nimport sys\nprint('partial')\nsys.exit(1)\n"),
+            ("empty", "#!/usr/bin/env python3\nprint('   \\n')\n"),
+            ("dirty-during", "#!/usr/bin/env python3\nfrom pathlib import Path\nPath('tracked.txt').write_text('Mutated.\\n')\nprint('Findings.')\n"),
+            ("move-head", "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['git','-c','user.name=T','-c','user.email=t@e.invalid','commit','--allow-empty','-qm','Moved'],check=True)\nprint('Findings.')\n"),
+        ):
+            with self.subTest(refusal=label):
+                agy_bin.write_text(stub_body, encoding="utf-8")
+                agy_bin.chmod(0o755)
+                res = self.route(
+                    "run", "--host", "codex", "--agent", "agy",
+                    "--base", base_branch, "branch-review", str(self.brief), check=False,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertFalse(marker.exists())
+                git("reset", "--hard", "-q", head)
+        agy_bin.write_text(original_stub, encoding="utf-8")
+        agy_bin.chmod(0o755)
 
         # Clean worktree publishes marker with merge_base and reviewer
-        git("checkout", "--", "tracked.txt")
         output = self.route(
             "run", "--host", "codex", "--agent", "agy",
             "--base", base_branch, "branch-review", str(self.brief),
@@ -342,3 +371,14 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(f"head={head}", first_line)
         self.assertIn(f"merge_base={merge_base}", first_line)
         self.assertIn("Inspect order total behaviour.", content)
+
+        # Linked worktree writes marker into shared git-common-dir
+        marker.unlink()
+        linked = self.repo / "linked-review"
+        git("worktree", "add", "--quiet", "--detach", str(linked), head)
+        linked_out = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief), cwd=linked,
+        )
+        self.assertEqual(linked_out["cwd"], str(linked))
+        self.assertTrue(marker.is_file())

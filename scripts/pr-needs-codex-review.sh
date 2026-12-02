@@ -5,6 +5,7 @@
 # Every other command passes untouched.
 set -uo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 is_agy=0
 
 allow() {
@@ -85,6 +86,18 @@ match=${BASH_REMATCH[0]}
 prefix=${cmd%%"$match"*}
 arguments=${cmd#*"$match"}
 dir=$(field '.cwd')
+if [ "$is_agy" -eq 1 ]; then
+  tool_cwd=$(field '.toolCall.args.Cwd')
+  if [ -n "$tool_cwd" ]; then
+    case "$tool_cwd" in
+      \~|\~/*) tool_cwd=${tool_cwd/#\~/$HOME} ;;
+    esac
+    case "$tool_cwd" in
+      /*) dir=$tool_cwd ;;
+      *) dir="$dir/$tool_cwd" ;;
+    esac
+  fi
+fi
 
 # Follow a leading `cd DIR &&` in the command.
 re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:space:]]*$'
@@ -198,7 +211,6 @@ if [ -f "$review" ] && awk -v expected="$merge_base" '
   allow
 fi
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 skill="$script_dir/codex-review.sh"
 agents="$script_dir/agents.py"
 block "$(cat <<EOF

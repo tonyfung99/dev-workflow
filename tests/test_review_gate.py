@@ -128,15 +128,20 @@ class ReviewGateTests(unittest.TestCase):
         self,
         command="gh pr create --head feature --base main --draft",
         tool_name="run_command",
+        tool_cwd=None,
+        payload_cwd=None,
         **env,
     ):
+        args = {"CommandLine": command} if tool_name == "run_command" else {"Path": command}
+        if tool_cwd is not None:
+            args["Cwd"] = str(tool_cwd)
         payload = {
             "hookEventName": "PreToolUse",
-            "cwd": str(self.repo),
+            "cwd": str(payload_cwd or self.repo),
             "toolCall": {
                 "id": "toolu_01",
                 "name": tool_name,
-                "args": {"CommandLine": command} if tool_name == "run_command" else {"Path": command},
+                "args": args,
             },
         }
         return subprocess.run(
@@ -374,3 +379,62 @@ class ReviewGateTests(unittest.TestCase):
         self.commit("Post-review edit")
         self.assertEqual(run_codex_hook().returncode, 2)
         self.assertEqual(json.loads(self.agy_hook().stdout)["decision"], "deny")
+
+    def test_agy_hook_honors_tool_args_cwd_and_relative_script_path(self):
+        # Create a second unreviewed checkout on the same branch name
+        other = self.repo.parent / "unreviewed-repo"
+        other.mkdir()
+        for args in (
+            ("init", "-q", "-b", "main"),
+            ("config", "user.name", "Review Gate Test"),
+            ("config", "user.email", "test@example.invalid"),
+        ):
+            subprocess.run(["git", *args], cwd=other, check=True)
+        (other / "tracked.txt").write_text("Base.\n", encoding="utf-8")
+        subprocess.run(["git", "add", "tracked.txt"], cwd=other, check=True)
+        subprocess.run(["git", "commit", "-qm", "Base"], cwd=other, check=True)
+        subprocess.run(["git", "switch", "-q", "-c", "feature"], cwd=other, check=True)
+        subprocess.run(["git", "commit", "--allow-empty", "-qm", "Unreviewed"], cwd=other, check=True)
+
+        # Review self.repo only
+        self.assertEqual(self.review("branch", "main").returncode, 0)
+
+        # Bypass attempt: payload cwd is reviewed self.repo, but args.Cwd is unreviewed other
+        bypass = self.agy_hook(tool_cwd=other, payload_cwd=self.repo)
+        self.assertEqual(bypass.returncode, 0, bypass.stderr)
+        self.assertEqual(json.loads(bypass.stdout)["decision"], "deny")
+
+        # Valid case: payload cwd is unrelated parent dir, args.Cwd is reviewed self.repo
+        valid = self.agy_hook(tool_cwd=self.repo, payload_cwd=self.repo.parent)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout), {"decision": "allow"})
+
+        # Relative hook invocation still resolves absolute script paths after cd
+        relative_block = subprocess.run(
+            ["bash", "./scripts/pr-needs-codex-review.sh"],
+            cwd=SCRIPTS.parent,
+            env=self.env,
+            input=json.dumps({
+                "hookEventName": "PreToolUse",
+                "cwd": str(other),
+                "toolCall": {
+                    "id": "toolu_02",
+                    "name": "run_command",
+                    "args": {"CommandLine": "gh pr create --head feature --base main"},
+                },
+            }),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(relative_block.returncode, 0, relative_block.stderr)
+        reason = json.loads(relative_block.stdout)["reason"]
+        self.assertIn(str(SCRIPTS / "codex-review.sh"), reason)
+        self.assertIn(str(SCRIPTS / "agents.py"), reason)
+
+    def test_claude_payload_mentioning_toolcall_is_not_misclassified_as_agy(self):
+        result = self.hook(
+            """gh pr create --body '{"toolCall":{}}' --head feature --base main"""
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("Blocked by dev-workflow:", result.stderr)

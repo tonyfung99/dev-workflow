@@ -217,8 +217,12 @@ def run_stage(args, agent):
     acpx = ACP_ROUTE.fullmatch(agent)
     if agent not in EXTERNAL_CLIS and not acpx:
         raise ValueError(f"{args.stage} is set to {agent}; handle it in the controller")
-    if args.base and args.stage != "branch-review":
-        raise ValueError("--base is only valid for branch-review")
+    has_base = args.base is not None
+    if has_base:
+        if args.stage != "branch-review":
+            raise ValueError("--base is only valid for branch-review")
+        if not args.base.strip():
+            raise ValueError("--base must be a non-empty branch or commit")
 
     writable = args.stage in WRITE_STAGES
     boundary = (
@@ -235,7 +239,7 @@ def run_stage(args, agent):
     print(f"dev-workflow: running {args.stage} with {agent}", file=sys.stderr)
     worktree = git_path("--show-toplevel")
     head = merge_base = None
-    if args.base:
+    if has_base:
         require_clean_tracked(worktree)
         head = git_output(worktree, "rev-parse", "--verify", "HEAD^{commit}")
         base_commit = git_output(
@@ -243,7 +247,7 @@ def run_stage(args, agent):
         )
         merge_base = git_output(worktree, "merge-base", head, base_commit)
 
-    capture = bool(args.base)
+    capture = has_base
     if acpx:
         result = run_acpx(
             agent.removeprefix("acpx:"), writable, worktree, prompt, capture_stdout=capture
