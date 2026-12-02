@@ -129,6 +129,21 @@ Run an external stage with its brief from the active worktree:
 python3 <skill>/scripts/agents.py run --host <host> <stage> <brief.md>
 ```
 
+For `branch-review` in a repository with the PR review hook enabled (Claude
+Code, Codex CLI via `templates/codex-hooks.json` + `/hooks`, or Antigravity via
+`templates/agy-hooks.json`), pass `--base <remote-base>` on a clean committed
+worktree:
+
+```bash
+python3 <skill>/scripts/agents.py run --host <host> --base <remote-base> branch-review <brief.md>
+```
+
+When `--base` is given, `agents.py` verifies the tracked worktree is clean and
+`HEAD` does not move during the review, checks for non-empty output, and writes
+the review marker under `<git-common-dir>/codex-reviews/<HEAD>.md` so
+`scripts/pr-needs-codex-review.sh` accepts branch reviews from any configured
+external reviewer (`codex`, `claude`, `agy`, or `acpx:*`).
+
 For an external stage chosen only for the session, pass `--agent codex`,
 `--agent claude`, `--agent agy`, or `--agent acpx:NAME` on that run. This
 selects the worker without changing the saved profile. Handle `current`,

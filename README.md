@@ -127,7 +127,9 @@ your request or one of these commands.
 | `refresh-explainer` | Refresh an explainer using the repo's instructions. |
 
 See [SKILL.md](SKILL.md) for the workflow rules,
-[agent routing](references/routing.md) for delegation settings,
+[agent routing](references/routing.md) for delegation settings and
+[templates/codex-hooks.json](templates/codex-hooks.json) (trust in Codex CLI
+via `/hooks`),
 [Claude Code integration](references/claude-code.md) for optional Superpowers
 steps and the Claude Code PR hook, and
 [Antigravity integration](references/agy.md) for `agy` phase mapping and

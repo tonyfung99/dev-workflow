@@ -323,3 +323,54 @@ class ReviewGateTests(unittest.TestCase):
                 decision = json.loads(result.stdout)
                 self.assertEqual(decision["decision"], "deny")
                 self.assertIn("Blocked by dev-workflow:", decision["reason"])
+
+    def test_codex_hook_and_dev_workflow_marker_work_across_hosts(self):
+        # Codex PreToolUse payload includes tool_name: "Bash" and tool_input.command
+        codex_payload = json.dumps({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "cwd": str(self.repo),
+            "tool_input": {"command": "gh pr create --head feature --base main --draft"},
+        })
+        run_codex_hook = lambda: subprocess.run(
+            ["bash", str(SCRIPTS / "pr-needs-codex-review.sh")],
+            cwd=self.repo,
+            env=self.env,
+            input=codex_payload,
+            capture_output=True,
+            text=True,
+        )
+
+        # Blocked before review
+        self.assertEqual(run_codex_hook().returncode, 2)
+
+        # Publish a dev-workflow branch review marker via agents.py (using agy stub)
+        stub_dir = Path(self.env["PATH"].split(os.pathsep)[0])
+        agy_stub = stub_dir / "agy"
+        agy_stub.write_text("#!/usr/bin/env python3\nprint('No material findings.')\n", encoding="utf-8")
+        agy_stub.chmod(0o755)
+        brief = self.repo / ".git" / "review-brief.md"
+        brief.write_text("Review feature against main.", encoding="utf-8")
+
+        result = subprocess.run(
+            [
+                "python3", str(SCRIPTS / "agents.py"),
+                "run", "--host", "codex", "--agent", "agy",
+                "--base", "main", "branch-review", str(brief),
+            ],
+            cwd=self.repo,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        # Accepted by Codex hook, Claude hook, and agy hook
+        self.assertEqual(run_codex_hook().returncode, 0)
+        self.assertEqual(self.hook().returncode, 0)
+        self.assertEqual(json.loads(self.agy_hook().stdout), {"decision": "allow"})
+
+        # A new commit invalidates the dev-workflow marker on all hosts
+        self.commit("Post-review edit")
+        self.assertEqual(run_codex_hook().returncode, 2)
+        self.assertEqual(json.loads(self.agy_hook().stdout)["decision"], "deny")

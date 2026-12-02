@@ -301,8 +301,9 @@ The PR body includes:
 - `scripts/agents.py` stores profiles and runs explicitly configured external agents.
 - `scripts/codex-task.sh`: run or resume Codex for one SDD task.
 - `scripts/codex-review.sh`: plan review, branch review, or skip marker.
-- `scripts/pr-needs-codex-review.sh`: PreToolUse hook on `gh pr create` for Claude Code (`Bash`) and Antigravity (`run_command`).
+- `scripts/pr-needs-codex-review.sh`: PreToolUse hook on `gh pr create` for Claude Code (`Bash`), Codex CLI (`Bash`), and Antigravity (`run_command`).
 - `scripts/pr-threads.sh`: list a PR's unresolved review threads and its CI state; it exits 0 only when there are none and CI is green.
 - `templates/agy-hooks.json`: starter Antigravity `hooks.json` entry for the PR review gate.
+- `templates/codex-hooks.json`: starter Codex CLI `.codex/hooks.json` entry for the PR review gate (trust via `/hooks`).
 - `templates/repo-AGENTS.md`: per-repo guide (commands, capability map, docs map, risky paths).
 - `templates/decision-record.md`: decision record shape.

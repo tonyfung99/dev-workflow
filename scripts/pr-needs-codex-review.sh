@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook for Claude Code (matcher: Bash) and Antigravity / agy (matcher: run_command).
+# PreToolUse hook for Claude Code / Codex CLI (matcher: Bash) and Antigravity / agy (matcher: run_command).
 # Checks a pushed, same-repository PR before `gh pr create`.
 # A review must cover its exact head and merge base. An explicit skip covers its head.
 # Every other command passes untouched.
@@ -30,7 +30,7 @@ block() {
 
 input=$(cat)
 case "$input" in
-  *gh*pr*create*|*\"hookEventName\"*|*\"toolCall\"*) ;;
+  *gh*pr*create*|*\"toolCall\"*) ;;
   *) exit 0 ;;
 esac
 
@@ -48,11 +48,11 @@ print(d or "")' "$1"
 
 detect_agy() {
   if command -v jq >/dev/null 2>&1; then
-    printf '%s' "$input" | jq -r 'if ((.toolCall | type) == "object") or (.hookEventName == "PreToolUse") then "1" else "0" end'
+    printf '%s' "$input" | jq -r 'if (.toolCall | type) == "object" then "1" else "0" end'
   else
     printf '%s' "$input" | python3 -c 'import json,sys
 d=json.load(sys.stdin)
-print("1" if isinstance(d,dict) and (isinstance(d.get("toolCall"),dict) or d.get("hookEventName")=="PreToolUse") else "0")'
+print("1" if isinstance(d,dict) and isinstance(d.get("toolCall"),dict) else "0")'
   fi
 }
 
@@ -188,7 +188,7 @@ merge_base=$(git merge-base "$head" "$remote_base" 2>/dev/null) ||
   block "Fetch the current target branch $base before requesting a review."
 review="$reviews/$head.md"
 if [ -f "$review" ] && awk -v expected="$merge_base" '
-  NR == 1 && /^<!-- codex branch review:/ {
+  NR == 1 && /^<!-- (codex|dev-workflow) branch review:/ {
     for (i = 1; i <= NF; i++) if ($i == "merge_base=" expected) matched = 1
     next
   }
@@ -200,9 +200,11 @@ fi
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 skill="$script_dir/codex-review.sh"
+agents="$script_dir/agents.py"
 block "$(cat <<EOF
 commit ${head:0:7} needs a Codex review against $base.
 1. Run bash $skill branch $remote_base
+   (or: python3 $agents run --host <host> --base $remote_base branch-review <brief.md>)
 2. Verify findings against code or tests. After fixes, rerun affected checks, update affected docs, and review the new commit.
 3. Push the reviewed commit, then run gh pr create --head $branch --base $base.
 Only if the user turned codex review off in this session:

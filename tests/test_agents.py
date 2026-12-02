@@ -294,3 +294,51 @@ class AgentRoutingTests(unittest.TestCase):
         settings = json.loads(one_off["args"][one_off["args"].index("--settings") + 1])
         self.assertIn("write_file(*)", settings["permissions"]["deny"])
         self.assertIn("command(*)", settings["permissions"]["deny"])
+
+    def test_branch_review_with_base_publishes_marker_only_when_clean_and_nonempty(self):
+        git = lambda *args: subprocess.run(
+            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        (self.repo / "tracked.txt").write_text("Base.\n", encoding="utf-8")
+        git("add", "tracked.txt")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Base")
+        base_branch = git("symbolic-ref", "--short", "HEAD")
+        git("switch", "-q", "-c", "feature")
+        (self.repo / "tracked.txt").write_text("Feature.\n", encoding="utf-8")
+        git("add", "tracked.txt")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Feature")
+        head = git("rev-parse", "HEAD")
+        merge_base = git("merge-base", head, base_branch)
+
+        # --base is rejected on non-branch-review stages
+        wrong_stage = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "plan-review", str(self.brief), check=False,
+        )
+        self.assertNotEqual(wrong_stage.returncode, 0)
+
+        # Dirty tracked worktree refuses to publish marker
+        (self.repo / "tracked.txt").write_text("Uncommitted.\n", encoding="utf-8")
+        dirty = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief), check=False,
+        )
+        self.assertNotEqual(dirty.returncode, 0)
+        marker = self.repo / ".git" / "codex-reviews" / f"{head}.md"
+        self.assertFalse(marker.exists())
+
+        # Clean worktree publishes marker with merge_base and reviewer
+        git("checkout", "--", "tracked.txt")
+        output = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief),
+        )
+        self.assertEqual(output["agent"], "agy")
+        self.assertTrue(marker.is_file())
+        content = marker.read_text(encoding="utf-8")
+        first_line = content.splitlines()[0]
+        self.assertIn("<!-- dev-workflow branch review:", first_line)
+        self.assertIn("reviewer=agy", first_line)
+        self.assertIn(f"head={head}", first_line)
+        self.assertIn(f"merge_base={merge_base}", first_line)
+        self.assertIn("Inspect order total behaviour.", content)
