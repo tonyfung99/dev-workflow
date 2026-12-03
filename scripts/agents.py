@@ -2,6 +2,7 @@
 """Configure per-host routes and dispatch one external dev-workflow task."""
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,9 @@ import sys
 import tempfile
 
 
-HOSTS = ("codex", "claude", "other")
-WORKERS = ("current", "native", "codex", "claude")
+HOSTS = ("codex", "claude", "agy", "other")
+EXTERNAL_CLIS = ("codex", "claude", "agy")
+WORKERS = ("current", "native", *EXTERNAL_CLIS)
 ACP_ROUTE = re.compile(r"acpx:[a-zA-Z0-9][a-zA-Z0-9_-]*")
 ACP_REVIEW_SANDBOX = "DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"
 WRITE_STAGES = ("test-author", "implementation")
@@ -96,6 +98,25 @@ def cli_command(agent, writable):
             "--ignore-rules", "-",
         ]
 
+    if agent == "agy":
+        deny = ["mcp(*)", "read_url(*)", "execute_url(*)", "download_url(*)"]
+        settings = {
+            "disableSlashCommands": True,
+            "allowNonWorkspaceAccess": False,
+            "toolPermission": "proceed-in-sandbox" if writable else "request-review",
+            "permissions": {
+                "deny": deny if writable else ["write_file(*)", "command(*)", *deny],
+            },
+        }
+        command = [
+            binary, "--input-format", "text", "--output-format", "text",
+            "--disable-slash-commands", "--print-timeout", "870s",
+        ]
+        if writable:
+            settings["enableTerminalSandbox"] = True
+            command.extend(["--mode", "accept-edits", "--sandbox"])
+        return [*command, "--settings", json.dumps(settings, separators=(",", ":"))]
+
     permission_mode = "acceptEdits" if writable else "plan"
     tools = "Read,Glob,Grep,Edit,Write" if writable else "Read,Glob,Grep"
     return [
@@ -111,7 +132,49 @@ def acpx_review_sandbox():
     return launcher
 
 
-def run_acpx(agent, writable, worktree, prompt):
+def git_output(worktree, *args):
+    return subprocess.run(
+        ["git", *args],
+        cwd=worktree,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def require_clean_tracked(worktree):
+    status = git_output(worktree, "status", "--porcelain=v1", "--untracked-files=no")
+    if status:
+        raise ValueError(
+            "Branch review marker requires a clean tracked worktree. "
+            "Commit the intended changes and retry."
+        )
+
+
+def write_review_marker(common_dir, reviewer, base, head, merge_base, body):
+    reviews_dir = common_dir / "codex-reviews"
+    reviews_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    header = (
+        f"<!-- dev-workflow branch review: reviewer={reviewer} base={base} "
+        f"head={head} merge_base={merge_base} date={now} -->\n"
+    )
+    target = reviews_dir / f"{head}.md"
+    fd, tmp_name = tempfile.mkstemp(prefix=".branch-review.", dir=reviews_dir)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(header)
+            stream.write(body)
+            if not body.endswith("\n"):
+                stream.write("\n")
+        tmp_path.replace(target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def run_acpx(agent, writable, worktree, prompt, capture_stdout=False):
     binary = shutil.which("acpx")
     if binary is None:
         raise ValueError("acpx CLI is not installed or is missing from PATH")
@@ -141,14 +204,25 @@ def run_acpx(agent, writable, worktree, prompt):
             *permissions, agent, "exec", "--file", "-",
         ]
         return subprocess.run(
-            command, cwd=worktree, input=prompt, text=True, timeout=900
-        ).returncode
+            command,
+            cwd=worktree,
+            input=prompt,
+            text=True,
+            stdout=subprocess.PIPE if capture_stdout else None,
+            timeout=900,
+        )
 
 
 def run_stage(args, agent):
     acpx = ACP_ROUTE.fullmatch(agent)
-    if agent not in ("codex", "claude") and not acpx:
+    if agent not in EXTERNAL_CLIS and not acpx:
         raise ValueError(f"{args.stage} is set to {agent}; handle it in the controller")
+    has_base = args.base is not None
+    if has_base:
+        if args.stage != "branch-review":
+            raise ValueError("--base is only valid for branch-review")
+        if not args.base.strip():
+            raise ValueError("--base must be a non-empty branch or commit")
 
     writable = args.stage in WRITE_STAGES
     boundary = (
@@ -164,15 +238,45 @@ def run_stage(args, agent):
     )
     print(f"dev-workflow: running {args.stage} with {agent}", file=sys.stderr)
     worktree = git_path("--show-toplevel")
+    head = merge_base = None
+    if has_base:
+        require_clean_tracked(worktree)
+        head = git_output(worktree, "rev-parse", "--verify", "HEAD^{commit}")
+        base_commit = git_output(
+            worktree, "rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}"
+        )
+        merge_base = git_output(worktree, "merge-base", head, base_commit)
+
+    capture = has_base
     if acpx:
-        return run_acpx(agent.removeprefix("acpx:"), writable, worktree, prompt)
-    return subprocess.run(
-        cli_command(agent, writable),
-        cwd=worktree,
-        input=prompt,
-        text=True,
-        timeout=900,
-    ).returncode
+        result = run_acpx(
+            agent.removeprefix("acpx:"), writable, worktree, prompt, capture_stdout=capture
+        )
+    else:
+        result = subprocess.run(
+            cli_command(agent, writable),
+            cwd=worktree,
+            input=prompt,
+            text=True,
+            stdout=subprocess.PIPE if capture else None,
+            timeout=900,
+        )
+
+    if capture:
+        output = result.stdout or ""
+        if output:
+            sys.stdout.write(output)
+        if result.returncode != 0:
+            return result.returncode
+        if not output.strip():
+            raise ValueError("Branch review returned no findings report. Retry the review.")
+        require_clean_tracked(worktree)
+        if git_output(worktree, "rev-parse", "HEAD") != head:
+            raise ValueError("HEAD changed during the branch review. Review the current commit.")
+        write_review_marker(
+            git_path("--git-common-dir"), agent, args.base, head, merge_base, output
+        )
+    return result.returncode
 
 
 def main():
@@ -189,8 +293,12 @@ def main():
         )
     run = commands.choices["run"]
     route_argument(
-        run, "--agent", lambda agent: agent in ("codex", "claude") or ACP_ROUTE.fullmatch(agent),
-        "WORKER", help="Override with codex, claude, or acpx:NAME for this invocation",
+        run, "--agent", lambda agent: agent in EXTERNAL_CLIS or ACP_ROUTE.fullmatch(agent),
+        "WORKER", help="Override with codex, claude, agy, or acpx:NAME for this invocation",
+    )
+    run.add_argument(
+        "--base",
+        help="Target branch or commit for branch-review; publishes the PR hook review marker",
     )
     run.add_argument("stage", choices=STAGES)
     run.add_argument("brief", type=Path)
@@ -213,7 +321,7 @@ def main():
             "config": str(path),
             "routes": routes,
             "cli_on_path": {agent: shutil.which(agent) is not None
-                            for agent in ("codex", "claude", "acpx")},
+                            for agent in (*EXTERNAL_CLIS, "acpx")},
             "acpx_review_launcher_configured": acpx_review_sandbox() is not None,
         }, indent=2))
         return 0

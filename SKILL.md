@@ -1,6 +1,6 @@
 ---
 name: dev-workflow
-description: Route development tasks by scope and risk, then implement, verify, review, and document them in Codex, Claude Code, or another coding agent. Use for features, refactors, bug fixes, explicit dev-workflow commands, and configuring delegation or Claude Code switches.
+description: Route development tasks by scope and risk, then implement, verify, review, and document them in Codex, Claude Code, Antigravity (agy), or another coding agent. Use for features, refactors, bug fixes, explicit dev-workflow commands, and configuring delegation or host switches.
 ---
 
 # Dev Workflow
@@ -10,15 +10,17 @@ current conversation. It owns the plan, worktree, verification, and final
 report, even when another agent writes code or reviews it.
 
 - **Claude Code:** read [Claude Code integration](references/claude-code.md).
+- **Antigravity (`agy`):** read [Antigravity integration](references/agy.md).
 - **Codex or another coding agent:** run the phases with the host's planning,
   editing, shell, and Git tools. Use optional skills where available. Follow
   the repo's workflow requirements on every host.
 - **Delegation:** read [routing](references/routing.md) to load the current
   session overrides and host profile. Session choices take precedence.
-  Without either, Codex and other hosts work locally and label their own
+  Without either, Codex, `agy`, and other hosts work locally and label their own
   review as self-review. Claude Code has its own defaults.
 
-Handle `dev-workflow setup` (including `--session codex-only` and `--repo`) and
+Handle `dev-workflow setup` (including `--session codex-only`,
+`--session agy-only`, and `--repo`) and
 `dev-workflow status` before the starting checks. Follow the matching routing
 procedure and finish the command without starting a development task.
 
@@ -47,11 +49,15 @@ classifying the task. State the path and its reason in one line.
 
 - **Fast:** the outcome and approach are clear, the change is local and easy
   to reverse, and a targeted check can prove it. State the expected outcome
-  and check, then edit in the current session. Add a focused regression test
-  for a behavior change when existing tests do not catch it. Skip Phases 1–3
-  and their plan, delegation, and per-task review. Run Phases 4–5 and follow
-  repo finish rules. Use Phase 6 for docs affected by the change and Phase 7
-  for authorized delivery. Keep required PR review and any registered gate.
+  and check in one or two lines, then edit directly in the current session.
+  Add a focused regression test for a behavior change when existing tests do
+  not catch it. Skip Phase 0's setup offer, Phases 1–3 (spec, plan, delegation,
+  per-task review), and extra reference files (`routing.md`,
+  `pstack-principles.md`, `explainer.md`, and host guides) unless a specific
+  principle, affected doc, or PR review/hook gate applies. Run Phases 4–5 and
+  follow repo finish rules. Use Phase 6 only for docs affected by the change
+  and Phase 7 for authorized delivery. Keep required PR review and any
+  registered gate.
 - **Full:** use Phases 0–7 when scope or behavior is unclear, design choices
   matter, changes cross contracts or subsystems, or the repo flags the surface
   as risky. Changes to access, data integrity, migrations, or concurrency can
@@ -140,7 +146,7 @@ these three lines below each task's `**Files:**` block:
 ```markdown
 **Reuses:** `path` — what for   (or: none — searched <what>)
 **Tests:** <scenario / how-this-breaks lines this task pins, each with its level>
-**Executor:** <current | native | claude | codex | acpx:NAME> — <one-line reason>
+**Executor:** <current | native | claude | codex | agy | acpx:NAME> — <one-line reason>
 ```
 
 - **Task 1 is always the test task.** Pin the design's scenarios and
@@ -288,13 +294,16 @@ The PR body includes:
 | "Nothing reusable exists" | Document the search and the relevant modules. |
 | "The PR is open, so the task is done" | Review bots post minutes later. Run `pr-threads.sh --wait 10`; the task ends at zero unresolved threads and green CI. |
 | "That bot comment is minor, I'll leave it" | Every thread gets a fix or a reasoned reply, then gets resolved. |
+| "I should run the full 7-phase ceremony for a small local fix" | If it meets Fast criteria, stay on Fast: state outcome and check, edit, verify, and skip Phases 1–3 and extra references. |
 
 ## Files
 
 - `scripts/agents.py` stores profiles and runs explicitly configured external agents.
 - `scripts/codex-task.sh`: run or resume Codex for one SDD task.
 - `scripts/codex-review.sh`: plan review, branch review, or skip marker.
-- `scripts/pr-needs-codex-review.sh`: the PreToolUse hook on `gh pr create`.
+- `scripts/pr-needs-codex-review.sh`: PreToolUse hook on `gh pr create` for Claude Code (`Bash`), Codex CLI (`Bash`), and Antigravity (`run_command`).
 - `scripts/pr-threads.sh`: list a PR's unresolved review threads and its CI state; it exits 0 only when there are none and CI is green.
+- `templates/agy-hooks.json`: starter Antigravity `hooks.json` entry for the PR review gate.
+- `templates/codex-hooks.json`: starter Codex CLI `.codex/hooks.json` entry for the PR review gate (trust via `/hooks`).
 - `templates/repo-AGENTS.md`: per-repo guide (commands, capability map, docs map, risky paths).
 - `templates/decision-record.md`: decision record shape.

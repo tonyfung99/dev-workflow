@@ -1,17 +1,39 @@
 #!/usr/bin/env bash
-# Claude Code PreToolUse hook (matcher: Bash).
+# PreToolUse hook for Claude Code / Codex CLI (matcher: Bash) and Antigravity / agy (matcher: run_command).
 # Checks a pushed, same-repository PR before `gh pr create`.
 # A review must cover its exact head and merge base. An explicit skip covers its head.
 # Every other command passes untouched.
 set -uo pipefail
 
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+is_agy=0
+
+allow() {
+  if [ "$is_agy" -eq 1 ]; then
+    printf '{"decision":"allow"}\n'
+  fi
+  exit 0
+}
+
 block() {
-  echo "Blocked by dev-workflow: $*" >&2
+  local msg="Blocked by dev-workflow: $*"
+  if [ "$is_agy" -eq 1 ]; then
+    if command -v jq >/dev/null 2>&1; then
+      jq -cn --arg reason "$msg" '{decision: "deny", reason: $reason}'
+    else
+      python3 -c 'import json, sys; print(json.dumps({"decision": "deny", "reason": sys.argv[1]}))' "$msg"
+    fi
+    exit 0
+  fi
+  printf '%s\n' "$msg" >&2
   exit 2
 }
 
 input=$(cat)
-case "$input" in *gh*pr*create*) ;; *) exit 0 ;; esac
+case "$input" in
+  *gh*pr*create*|*\"toolCall\"*) ;;
+  *) exit 0 ;;
+esac
 
 field() {
   if command -v jq >/dev/null 2>&1; then
@@ -25,7 +47,29 @@ print(d or "")' "$1"
   fi
 }
 
-cmd=$(field '.tool_input.command')
+detect_agy() {
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$input" | jq -r 'if (.toolCall | type) == "object" then "1" else "0" end'
+  else
+    printf '%s' "$input" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+print("1" if isinstance(d,dict) and isinstance(d.get("toolCall"),dict) else "0")'
+  fi
+}
+
+is_agy=$(detect_agy 2>/dev/null || echo 0)
+if [ "$is_agy" -eq 1 ]; then
+  tool_name=$(field '.toolCall.name')
+  if [ -n "$tool_name" ] && [ "$tool_name" != "run_command" ]; then
+    allow
+  fi
+  cmd=$(field '.toolCall.args.CommandLine')
+else
+  cmd=$(field '.tool_input.command')
+fi
+
+case "$cmd" in *gh*pr*create*) ;; *) allow ;; esac
+
 # Only a command that runs it: at the start, or after && ; | or a newline.
 # A grep or echo that only mentions the phrase passes.
 segment='(^|&&|;|\||'$'\n'')[[:space:]]*'
@@ -37,11 +81,23 @@ if [[ "$cmd" =~ $inline_env_re || "$cmd" =~ $global_repo_re ]]; then
   block "Use direct gh pr create from the checkout with its GitHub environment already set."
 fi
 run_re="${segment}gh[[:space:]]+${create}"
-[[ "$cmd" =~ $run_re ]] || exit 0
+[[ "$cmd" =~ $run_re ]] || allow
 match=${BASH_REMATCH[0]}
 prefix=${cmd%%"$match"*}
 arguments=${cmd#*"$match"}
 dir=$(field '.cwd')
+if [ "$is_agy" -eq 1 ]; then
+  tool_cwd=$(field '.toolCall.args.Cwd')
+  if [ -n "$tool_cwd" ]; then
+    case "$tool_cwd" in
+      \~|\~/*) tool_cwd=${tool_cwd/#\~/$HOME} ;;
+    esac
+    case "$tool_cwd" in
+      /*) dir=$tool_cwd ;;
+      *) dir="$dir/$tool_cwd" ;;
+    esac
+  fi
+fi
 
 # Follow a leading `cd DIR &&` in the command.
 re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:space:]]*$'
@@ -138,30 +194,32 @@ remote_base=$(remote_branch_sha "$base") || block "Could not read target branch 
 
 skip="$reviews/$head.skipped"
 if [ -f "$skip" ] && [ -s "$skip" ]; then
-  exit 0
+  allow
 fi
 
 merge_base=$(git merge-base "$head" "$remote_base" 2>/dev/null) ||
   block "Fetch the current target branch $base before requesting a review."
 review="$reviews/$head.md"
 if [ -f "$review" ] && awk -v expected="$merge_base" '
-  NR == 1 && /^<!-- codex branch review:/ {
+  NR == 1 && /^<!-- (codex|dev-workflow) branch review:/ {
     for (i = 1; i <= NF; i++) if ($i == "merge_base=" expected) matched = 1
     next
   }
   /[^[:space:]]/ { body = 1; exit }
   END { exit !(matched && body) }
 ' "$review"; then
-  exit 0
+  allow
 fi
 
-skill="$HOME/.claude/skills/dev-workflow/scripts/codex-review.sh"
-cat >&2 <<EOF
-Blocked by dev-workflow: commit ${head:0:7} needs a Codex review against $base.
+skill="$script_dir/codex-review.sh"
+agents="$script_dir/agents.py"
+block "$(cat <<EOF
+commit ${head:0:7} needs a Codex review against $base.
 1. Run bash $skill branch $remote_base
+   (or: python3 $agents run --host <host> --base $remote_base branch-review <brief.md>)
 2. Verify findings against code or tests. After fixes, rerun affected checks, update affected docs, and review the new commit.
 3. Push the reviewed commit, then run gh pr create --head $branch --base $base.
 Only if the user turned codex review off in this session:
   bash $skill skip "<the user's words>"
 EOF
-exit 2
+)"

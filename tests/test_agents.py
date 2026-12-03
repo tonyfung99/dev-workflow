@@ -34,7 +34,7 @@ class AgentRoutingTests(unittest.TestCase):
         binary_dir.mkdir()
         self.env = {**os.environ, "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"]}
         self.env.pop("DEV_WORKFLOW_ACPX_REVIEW_SANDBOX", None)
-        for agent in ("codex", "claude", "acpx"):
+        for agent in ("codex", "claude", "agy", "acpx"):
             path = binary_dir / agent
             path.write_text(STUB, encoding="utf-8")
             path.chmod(0o755)
@@ -100,7 +100,7 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertEqual(lock.read_text(), "Next writer owns this lock.")
 
     def test_dispatches_both_directions_with_stage_permissions(self):
-        for host, agent in (("codex", "claude"), ("claude", "codex")):
+        for host, agent in (("codex", "claude"), ("claude", "codex"), ("codex", "agy"), ("claude", "agy")):
             self.route(
                 "setup", "--host", host,
                 "--branch-review", agent, "--implementation", agent,
@@ -125,6 +125,37 @@ class AgentRoutingTests(unittest.TestCase):
                         else:
                             self.assertNotIn("mcp_servers={}", task["args"])
                             self.assertNotIn("--ignore-rules", task["args"])
+                    elif agent == "agy":
+                        self.assertIn("--disable-slash-commands", task["args"])
+                        self.assertEqual(
+                            task["args"][task["args"].index("--input-format") + 1], "text"
+                        )
+                        self.assertEqual(
+                            task["args"][task["args"].index("--output-format") + 1], "text"
+                        )
+                        settings = json.loads(
+                            task["args"][task["args"].index("--settings") + 1]
+                        )
+                        self.assertFalse(settings["allowNonWorkspaceAccess"])
+                        self.assertTrue(settings["disableSlashCommands"])
+                        deny = settings["permissions"]["deny"]
+                        self.assertIn("mcp(*)", deny)
+                        self.assertIn("read_url(*)", deny)
+                        if stage == "branch-review":
+                            self.assertEqual(settings["toolPermission"], "request-review")
+                            self.assertIn("write_file(*)", deny)
+                            self.assertIn("command(*)", deny)
+                            self.assertNotIn("--sandbox", task["args"])
+                            self.assertNotIn("--mode", task["args"])
+                        else:
+                            self.assertEqual(settings["toolPermission"], "proceed-in-sandbox")
+                            self.assertTrue(settings["enableTerminalSandbox"])
+                            self.assertNotIn("write_file(*)", deny)
+                            self.assertNotIn("command(*)", deny)
+                            self.assertIn("--sandbox", task["args"])
+                            self.assertEqual(
+                                task["args"][task["args"].index("--mode") + 1], "accept-edits"
+                            )
                     else:
                         mode = "plan" if stage == "branch-review" else "acceptEdits"
                         self.assertIn(mode, task["args"])
@@ -218,3 +249,136 @@ class AgentRoutingTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
+
+    def test_agy_host_profile_and_cross_model_dispatch(self):
+        initial = self.route("status", "--host", "agy")
+        self.assertFalse(initial["configured"])
+        self.assertEqual(initial["host"], "agy")
+        self.assertEqual(initial["routes"]["branch-review"], "current")
+
+        self.route("setup", "--host", "codex", "--branch-review", "off")
+        saved = self.route(
+            "setup", "--host", "agy",
+            "--plan-review", "codex",
+            "--branch-review", "claude",
+            "--implementation", "native",
+        )
+        self.assertTrue(saved["configured"])
+        self.assertEqual(saved["routes"]["plan-review"], "codex")
+        self.assertEqual(saved["routes"]["branch-review"], "claude")
+        self.assertEqual(saved["routes"]["implementation"], "native")
+        self.assertEqual(
+            self.route("status", "--host", "codex")["routes"]["branch-review"], "off"
+        )
+
+        plan_review = self.route("run", "--host", "agy", "plan-review", str(self.brief))
+        self.assertEqual(plan_review["agent"], "codex")
+        self.assertIn("read-only", plan_review["args"])
+
+        branch_review = self.route("run", "--host", "agy", "branch-review", str(self.brief))
+        self.assertEqual(branch_review["agent"], "claude")
+        self.assertIn("plan", branch_review["args"])
+
+        native_impl = self.route(
+            "run", "--host", "agy", "implementation", str(self.brief), check=False
+        )
+        self.assertNotEqual(native_impl.returncode, 0)
+        self.assertIn("handle it in the controller", native_impl.stderr)
+
+        self.assertTrue(initial["cli_on_path"]["agy"])
+        one_off = self.route(
+            "run", "--host", "claude", "--agent", "agy",
+            "plan-review", str(self.brief),
+        )
+        self.assertEqual(one_off["agent"], "agy")
+        settings = json.loads(one_off["args"][one_off["args"].index("--settings") + 1])
+        self.assertIn("write_file(*)", settings["permissions"]["deny"])
+        self.assertIn("command(*)", settings["permissions"]["deny"])
+
+    def test_branch_review_with_base_publishes_marker_only_when_clean_and_nonempty(self):
+        git = lambda *args: subprocess.run(
+            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        (self.repo / "tracked.txt").write_text("Base.\n", encoding="utf-8")
+        git("add", "tracked.txt")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Base")
+        base_branch = git("symbolic-ref", "--short", "HEAD")
+        git("switch", "-q", "-c", "feature")
+        (self.repo / "tracked.txt").write_text("Feature.\n", encoding="utf-8")
+        git("add", "tracked.txt")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Feature")
+        head = git("rev-parse", "HEAD")
+        merge_base = git("merge-base", head, base_branch)
+
+        # --base is rejected on non-branch-review stages and when empty
+        for bad_args in (
+            ("--base", base_branch, "plan-review"),
+            ("--base", "", "plan-review"),
+            ("--base", "", "branch-review"),
+            ("--base", "   ", "branch-review"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                bad = self.route(
+                    "run", "--host", "codex", "--agent", "agy",
+                    *bad_args, str(self.brief), check=False,
+                )
+                self.assertNotEqual(bad.returncode, 0)
+
+        # Dirty tracked worktree refuses to publish marker
+        (self.repo / "tracked.txt").write_text("Uncommitted.\n", encoding="utf-8")
+        dirty = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief), check=False,
+        )
+        self.assertNotEqual(dirty.returncode, 0)
+        marker = self.repo / ".git" / "codex-reviews" / f"{head}.md"
+        self.assertFalse(marker.exists())
+        git("checkout", "--", "tracked.txt")
+
+        # Refusal paths during review: failure, empty output, concurrent dirty edit, moved HEAD
+        agy_bin = self.repo / "bin" / "agy"
+        original_stub = agy_bin.read_text(encoding="utf-8")
+        for label, stub_body in (
+            ("fail", "#!/usr/bin/env python3\nimport sys\nprint('partial')\nsys.exit(1)\n"),
+            ("empty", "#!/usr/bin/env python3\nprint('   \\n')\n"),
+            ("dirty-during", "#!/usr/bin/env python3\nfrom pathlib import Path\nPath('tracked.txt').write_text('Mutated.\\n')\nprint('Findings.')\n"),
+            ("move-head", "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['git','-c','user.name=T','-c','user.email=t@e.invalid','commit','--allow-empty','-qm','Moved'],check=True)\nprint('Findings.')\n"),
+        ):
+            with self.subTest(refusal=label):
+                agy_bin.write_text(stub_body, encoding="utf-8")
+                agy_bin.chmod(0o755)
+                res = self.route(
+                    "run", "--host", "codex", "--agent", "agy",
+                    "--base", base_branch, "branch-review", str(self.brief), check=False,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertFalse(marker.exists())
+                git("reset", "--hard", "-q", head)
+        agy_bin.write_text(original_stub, encoding="utf-8")
+        agy_bin.chmod(0o755)
+
+        # Clean worktree publishes marker with merge_base and reviewer
+        output = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief),
+        )
+        self.assertEqual(output["agent"], "agy")
+        self.assertTrue(marker.is_file())
+        content = marker.read_text(encoding="utf-8")
+        first_line = content.splitlines()[0]
+        self.assertIn("<!-- dev-workflow branch review:", first_line)
+        self.assertIn("reviewer=agy", first_line)
+        self.assertIn(f"head={head}", first_line)
+        self.assertIn(f"merge_base={merge_base}", first_line)
+        self.assertIn("Inspect order total behaviour.", content)
+
+        # Linked worktree writes marker into shared git-common-dir
+        marker.unlink()
+        linked = self.repo / "linked-review"
+        git("worktree", "add", "--quiet", "--detach", str(linked), head)
+        linked_out = self.route(
+            "run", "--host", "codex", "--agent", "agy",
+            "--base", base_branch, "branch-review", str(self.brief), cwd=linked,
+        )
+        self.assertEqual(linked_out["cwd"], str(linked))
+        self.assertTrue(marker.is_file())

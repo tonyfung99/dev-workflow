@@ -1,0 +1,16 @@
+{
+  "dev-workflow-pr-review-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.agents/skills/dev-workflow/scripts/pr-needs-codex-review.sh",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
