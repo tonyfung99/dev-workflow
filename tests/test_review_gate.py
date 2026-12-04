@@ -438,3 +438,86 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("Blocked by dev-workflow:", result.stderr)
+
+    def test_agy_hook_supports_linked_git_worktrees_and_multiline_continuations(self):
+        # Root repo stays on `main`; linked worktree checks out `wt-feature`
+        self.git("switch", "-q", "main")
+        wt_rel = ".worktrees/wt-feature"
+        wt = self.repo / wt_rel
+        self.git("worktree", "add", "-q", "-b", "wt-feature", str(wt), "main")
+        subprocess.run(
+            [
+                "git", "-c", "user.name=Review Gate Test",
+                "-c", "user.email=test@example.invalid",
+                "commit", "--allow-empty", "-qm", "Worktree commit",
+            ],
+            cwd=wt,
+            check=True,
+        )
+
+        # Unreviewed worktree PR is denied whether single-line or multiline
+        multiline_cmd = (
+            f"cd {wt} && \\\n"
+            "gh pr create --base \\\n"
+            "  main --head wt-feature --title \"Worktree PR\" --body-file /tmp/body.md"
+        )
+        blocked = self.agy_hook(multiline_cmd, payload_cwd=self.repo)
+        self.assertEqual(blocked.returncode, 0, blocked.stderr)
+        blocked_json = json.loads(blocked.stdout)
+        self.assertEqual(blocked_json["decision"], "deny")
+        self.assertIn("needs a Codex review against main", blocked_json["reason"])
+
+        # Run Codex branch review inside the linked worktree (writes to shared common git dir)
+        review_res = subprocess.run(
+            ["bash", str(SCRIPTS / "codex-review.sh"), "branch", "main"],
+            cwd=wt,
+            env={**self.env, "REVIEW_GATE_STUB": "success"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(review_res.returncode, 0, review_res.stderr)
+
+        # Allowed: absolute path + multiline continuation (from root repo on `main`)
+        allowed_multi = self.agy_hook(multiline_cmd, payload_cwd=self.repo)
+        self.assertEqual(allowed_multi.returncode, 0, allowed_multi.stderr)
+        self.assertEqual(json.loads(allowed_multi.stdout), {"decision": "allow"})
+
+        # Allowed: relative `cd .worktrees/wt-feature && gh pr create ...` even when payload omits cwd
+        no_cwd_payload = {
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "toolu_wt",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": f"cd {wt_rel} && gh pr create --head wt-feature --base main"
+                },
+            },
+        }
+        allowed_rel = subprocess.run(
+            ["bash", str(SCRIPTS / "pr-needs-codex-review.sh")],
+            cwd=self.repo,
+            env=self.env,
+            input=json.dumps(no_cwd_payload),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(allowed_rel.returncode, 0, allowed_rel.stderr)
+        self.assertEqual(json.loads(allowed_rel.stdout), {"decision": "allow"})
+
+        # Still denied: unquoted newline chaining a second command after gh pr create
+        chained = self.agy_hook(
+            f"cd {wt} && gh pr create --head wt-feature --base main\necho done",
+            payload_cwd=self.repo,
+        )
+        self.assertEqual(chained.returncode, 0, chained.stderr)
+        self.assertEqual(json.loads(chained.stdout)["decision"], "deny")
+        self.assertIn("Run PR creation as a separate command", json.loads(chained.stdout)["reason"])
+
+        # Still denied: missing `cd <worktree>` from root checkout on `main`
+        wrong_branch = self.agy_hook(
+            "gh pr create --head wt-feature --base main",
+            payload_cwd=self.repo,
+        )
+        self.assertEqual(wrong_branch.returncode, 0, wrong_branch.stderr)
+        self.assertEqual(json.loads(wrong_branch.stdout)["decision"], "deny")
+        self.assertIn("use gh pr create --head main", json.loads(wrong_branch.stdout)["reason"])

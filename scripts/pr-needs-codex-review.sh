@@ -71,9 +71,11 @@ fi
 case "$cmd" in *gh*pr*create*) ;; *) allow ;; esac
 
 # Only a command that runs it: at the start, or after && ; | or a newline.
-# A grep or echo that only mentions the phrase passes.
-segment='(^|&&|;|\||'$'\n'')[[:space:]]*'
-create='pr[[:space:]]+create([[:space:]]|$)'
+# Allow shell line continuations (`\` + newline) after a separator, e.g. `cd <worktree> && \`
+# followed by `gh pr create ...`. A grep or echo that only mentions the phrase passes.
+ws='([[:space:]]|\\'$'\n'')*'
+segment='(^|&&|;|\||'$'\n'')'"${ws}"
+create='pr[[:space:]]+create([[:space:]]|\\'$'\n''|$)'
 assignment='[[:alpha:]_][[:alnum:]_]*=("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]]*)[[:space:]]+'
 inline_env_re="${segment}(env[[:space:]]+)?(${assignment})+gh[[:space:]]+${create}"
 global_repo_re="${segment}gh[[:space:]]+(-R[[:space:]]*|--repo(=|[[:space:]]+))[^[:space:]]+[[:space:]]+${create}"
@@ -86,6 +88,10 @@ match=${BASH_REMATCH[0]}
 prefix=${cmd%%"$match"*}
 arguments=${cmd#*"$match"}
 dir=$(field '.cwd')
+if [ -z "$dir" ] && [ "$is_agy" -eq 1 ]; then
+  dir=$(field '.workspacePath')
+fi
+dir=${dir:-$PWD}
 if [ "$is_agy" -eq 1 ]; then
   tool_cwd=$(field '.toolCall.args.Cwd')
   if [ -n "$tool_cwd" ]; then
@@ -99,12 +105,12 @@ if [ "$is_agy" -eq 1 ]; then
   fi
 fi
 
-# Follow a leading `cd DIR &&` in the command.
-re='^[[:space:]]*cd[[:space:]]+("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:space:]]*$'
+# Follow a leading `cd [--] DIR &&` (with optional `\` + newline continuation) in the command.
+re='^[[:space:]]*cd[[:space:]]+(--[[:space:]]+)?("[^"]+"|'"'"'[^'"'"']+'"'"'|[^[:space:]&;]+)[[:space:]]*$'
 if [[ -n "${prefix//[[:space:]]/}" ]]; then
   [[ "$match" == '&&'* && "$prefix" =~ $re ]] ||
     block "Run PR creation as a separate command."
-  d=${BASH_REMATCH[1]}
+  d=${BASH_REMATCH[2]}
   case "$d" in
     \"*\") d=${d#\"}; d=${d%\"} ;;
     \'*\') d=${d#\'}; d=${d%\'} ;;
@@ -119,11 +125,68 @@ fi
 cd "$dir" 2>/dev/null || block "Run PR creation directly from the source checkout."
 git rev-parse --git-dir >/dev/null 2>&1 || block "Run PR creation from a Git worktree."
 
-selection=$(python3 - "$arguments" <<'PY'
+if ! selection=$(python3 - "$arguments" 2>&1 <<'PY'
 import shlex
 import sys
 
-lexer = shlex.shlex(sys.argv[1], posix=True, punctuation_chars=True)
+def preprocess_continuations(raw: str) -> str:
+    """Strip POSIX shell `\\` + newline continuations outside single quotes, and reject unquoted bare newlines."""
+    out = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            out.append(ch)
+            i += 1
+        elif in_double:
+            if ch == "\\" and i + 1 < n:
+                nxt = raw[i + 1]
+                if nxt == "\n":
+                    i += 2
+                    continue
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            out.append(ch)
+            i += 1
+        else:
+            if ch == "'":
+                in_single = True
+                out.append(ch)
+                i += 1
+            elif ch == '"':
+                in_double = True
+                out.append(ch)
+                i += 1
+            elif ch == "\\" and i + 1 < n:
+                nxt = raw[i + 1]
+                if nxt == "\n":
+                    i += 2
+                    continue
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+            elif ch == "\n":
+                # Trailing whitespace/newlines are harmless; an unquoted newline followed
+                # by another command is a compound shell invocation.
+                if raw[i:].strip():
+                    sys.exit("Run PR creation as a separate command.")
+                break
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+cleaned = preprocess_continuations(sys.argv[1])
+lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=True)
 lexer.whitespace_split = True
 short = {
     "a": "assignee", "B": "base", "b": "body", "F": "body-file", "H": "head",
@@ -156,7 +219,16 @@ if "repo" in selected:
 print("head=" + selected.get("head", ""))
 print("base=" + selected.get("base", ""))
 PY
-) || block "Could not verify the PR source and target flags."
+); then
+  case "$selection" in
+    "Run PR creation as a separate command."|"Use the target repository checkout with the local review hook.")
+      block "$selection"
+      ;;
+    *)
+      block "Could not verify the PR source and target flags."
+      ;;
+  esac
+fi
 source_branch=${selection%%$'\n'*}
 source_branch=${source_branch#head=}
 base=${selection##*$'\n'}
