@@ -81,9 +81,9 @@ for two minutes and keep the list in mind.
 
 | Missing | Used by |
 |---|---|
-| A repo guide in `AGENTS.md` (commands, capability map, docs map, risky paths) | Phases 1–2: the reuse search |
+| A repo guide in `AGENTS.md` (commands, capability map, docs map including `docs/explainer/index.html`, risky paths) | Phases 1–2: reuse search; Phase 6: docs triggers |
 | `docs/decisions/` | Phase 6: decision records |
-| `docs/explainer/index.html` | Phase 6: the explainer refresh |
+| `docs/explainer/index.html` (and `.agents/skills/refresh-explainer/SKILL.md` if repo-local) | Phase 6: the explainer refresh |
 
 If any are missing, name them in one line and offer once to set them up as
 part of this task. If the user says yes:
@@ -224,8 +224,12 @@ enforced across modules, use the existing review to check that guarantee:
   `templates/decision-record.md` in `docs/decisions/`. Never edit an old one.
   Supersede it with a new one that links back.
 - **Capability map:** one line per new reusable module, component, or style.
-- **Explainer:** when the change affects the explainer, or the user accepted
-  setup in Phase 0, follow [explainer refresh](references/explainer.md).
+- **Explainer:** when `docs/explainer/index.html` exists (or the user accepted
+  setup in Phase 0), check whether the branch adds or changes an architecture
+  component, route/entry point, module, key flow, external provider, or
+  load-bearing decision. If yes, follow [explainer refresh](references/explainer.md).
+  If no, record a one-line skip reason (e.g., `Explainer: skipped — local bugfix,
+  no architecture/flow/decision change`) so the refresh is never silently omitted.
 - No other docs. Do not update old specs or plans. They are history.
 
 ## Phase 7: Finish
@@ -292,6 +296,7 @@ The PR body includes:
 | "A delegated report means the task passed" | The controller checks the actual diff and test output. |
 | "The current agent reviewed its own work, so review was independent" | Record self-review explicitly. |
 | "Nothing reusable exists" | Document the search and the relevant modules. |
+| "The explainer citation check passed, so the explainer is current" | Citation checks only catch deleted symbols, not new modules, flows, or decisions. Check the Phase 6 triggers. |
 | "The PR is open, so the task is done" | Review bots post minutes later. Run `pr-threads.sh --wait 10`; the task ends at zero unresolved threads and green CI. |
 | "That bot comment is minor, I'll leave it" | Every thread gets a fix or a reasoned reply, then gets resolved. |
 | "I should run the full 7-phase ceremony for a small local fix" | If it meets Fast criteria, stay on Fast: state outcome and check, edit, verify, and skip Phases 1–3 and extra references. |
