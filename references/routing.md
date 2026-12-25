@@ -192,10 +192,11 @@ Routes, phases, approval gates, checks, and hooks stay the same.
 | Stage | How to start it |
 |---|---|
 | Plan review, test author, implementation, task review | For a `native`, `claude`, `codex`, or `agy` route, an Orca worker, as below. Do not use `agents.py run`, `codex-task.sh`, `codex-review.sh plan`, or the host's own subagents. |
-| Final branch review | `agents.py run --base` or `codex-review.sh branch`, as above. Only these write the marker that the PR hook reads, and they keep the reviewer read-only. |
+| Final branch review | The same as outside Orca, for every route. An external route uses `agents.py run --base` or `codex-review.sh branch`. Only these write the marker that the PR hook reads, and they keep the reviewer read-only. |
 
 `claude` and `codex` keep their names as Orca agents. `agy` is `antigravity`. `native` is
-the same agent as the controller: a fresh Orca worker here, a fresh subagent outside Orca.
+the same agent as the controller: a fresh Orca worker for the stages in the first row, a
+fresh subagent for the final branch review and outside Orca.
 `current`, `off`, and `acpx:NAME` keep their meaning. Below, `ORCA` is the value of
 `ORCA_CLI_COMMAND`, or `orca` if that is not set.
 
@@ -226,9 +227,10 @@ the same agent as the controller: a fresh Orca worker here, a fresh subagent out
      --agent <claude|codex|antigravity>
    ```
 
-   If the profile names an `agy` model, split its effort off the end:
-   `gemini-4-neon-medium` becomes `--model gemini-4-neon --effort medium`. For other
-   agents, pass a model only if the user named one.
+   For `antigravity`, pass the profile's `agy` model if it names one. Split off a final
+   `-low`, `-medium`, `-high`, or `-xhigh`: `gemini-4-neon-medium` becomes
+   `--model gemini-4-neon --effort medium`. Pass any other name whole. For other agents,
+   pass a model only if the user named one.
 5. End your turn. Orca wakes you when the worker reports. Never run a writer at the same
    time as any other stage in that worktree. Reviews can run together.
 6. When you wake, check the work as for any delegated task: read the diff and run the

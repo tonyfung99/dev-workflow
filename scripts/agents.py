@@ -41,6 +41,12 @@ def valid_route(stage, agent):
     )
 
 
+def model_name(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("model name is blank")
+    return value
+
+
 def route_argument(parser, option, valid, metavar, **kwargs):
     def parse(agent):
         if not valid(agent):
@@ -305,7 +311,7 @@ def main():
             "WORKER", dest=stage,
         )
     commands.choices["setup"].add_argument(
-        "--agy-model", metavar="MODEL", help="Model agy uses in this repo, for every host (see `agy models`)",
+        "--agy-model", type=model_name, metavar="MODEL", help="Model agy uses in this repo, for every host (see `agy models`)",
     )
     run = commands.choices["run"]
     route_argument(

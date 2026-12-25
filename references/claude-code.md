@@ -17,9 +17,11 @@ approval gate. The legacy switches belong to the no-profile workflow. Apply
 explicit session routing overrides before saved or legacy defaults and state
 them in the plan.
 
-In an Orca session, [Inside Orca](routing.md#inside-orca) replaces the commands below
-that start an agent, with or without a saved profile. The executor rules, fix rounds, and
-Phase 7 final review stay the same.
+In an Orca session, [Inside Orca](routing.md#inside-orca) replaces `codex-review.sh plan`,
+`codex-task.sh run` and `resume`, and Claude subagents, with or without a saved profile.
+Without one, a `claude` task that needs this conversation's context stays in the current
+session. Other `claude` tasks go to an Orca Claude worker. The controller commits each
+task, because workers do not. The Phase 7 final review stays the same.
 
 ## Superpowers phases
 

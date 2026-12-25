@@ -250,6 +250,14 @@ class AgentRoutingTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_agy_model_alone_keeps_host_defaults_and_blank_is_rejected(self):
+        for blank in ("", "  "):
+            result = self.route("setup", "--host", "claude", "--agy-model", blank, check=False)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.repo / ".git" / "dev-workflow-agents.json").exists())
+        saved = self.route("setup", "--host", "claude", "--agy-model", "neon")
+        self.assertEqual((saved["configured"], saved["models"]), (False, {"agy": "neon"}))
+
     def test_saved_agy_model_reaches_every_agy_run_and_nothing_else(self):
         run = ("run", "--host", "claude", "--agent", "agy", "task-review", str(self.brief))
         self.assertNotIn("--model", self.route(*run)["args"])
