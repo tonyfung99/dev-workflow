@@ -129,7 +129,9 @@ Resolve each full-path stage before planning. Use the session override first, th
 saved profile for the current host, then the defaults in `SKILL.md` and the
 Claude integration. State the effective routes at the top of the plan.
 
-Run an external stage with its brief from the active worktree:
+In an Orca session, follow [Inside Orca](#inside-orca) for every stage except
+`branch-review`. Otherwise, run an external stage with its brief from the active
+worktree:
 
 ```bash
 python3 <skill>/scripts/agents.py run --host <host> <stage> <brief.md>
@@ -157,8 +159,8 @@ selects the worker without changing the saved profile. Handle `current`,
 
 Use hyphens for stage names as in the setup flags. Capture the result in the
 task record. Write review briefs with the relevant spec or diff and evidence.
-Claude and `agy` review workers can read files. Include the diff in their brief
-because neither review worker has a shell. For a Claude Code branch protected by
+Headless Claude and `agy` review workers can read files. Include the diff in their brief
+because neither has a shell. For a Claude Code branch protected by
 the existing Codex PR hook, follow the Claude integration.
 
 Keep review read-only. External Codex reviews run with a read-only shell
@@ -180,3 +182,60 @@ verify the existing edits. For review, mark the configured review unavailable
 and label any controller fallback as self-review. Preserve any repository
 rule that requires independent review. Avoid recursive delegation: workers
 receive a single task, and the controller owns commits, PRs, and verification.
+
+## Inside Orca
+
+This section applies when `ORCA_AGENT_SESSION_ID` (an Orca chat) or
+`ORCA_TERMINAL_HANDLE` (an Orca terminal) is set. Orca then starts the agents.
+Routes, phases, approval gates, checks, and hooks stay the same.
+
+| Stage | How to start it |
+|---|---|
+| Plan review, test author, implementation, task review | For a `native`, `claude`, `codex`, or `agy` route, an Orca worker, as below. Do not use `agents.py run`, `codex-task.sh`, `codex-review.sh plan`, or the host's own subagents. |
+| Final branch review | `agents.py run --base` or `codex-review.sh branch`, as above. Only these write the marker that the PR hook reads, and they keep the reviewer read-only. |
+
+`claude` and `codex` keep their names as Orca agents. `agy` is `antigravity`. `native` is
+the same agent as the controller: a fresh Orca worker here, a fresh subagent outside Orca.
+`current`, `off`, and `acpx:NAME` keep their meaning. Below, `ORCA` is the value of
+`ORCA_CLI_COMMAND`, or `orca` if that is not set.
+
+1. Run `ORCA skills get orchestration` once per session. It is the authority on Orca
+   commands and recovery.
+2. Write the brief to a file outside the worktree. Start it with these lines:
+
+   ```text
+   Handle only this dev-workflow stage: <stage>. Do not invoke dev-workflow, delegate,
+   commit, push, or open a PR. Report any blocker to the coordinator.
+   ```
+
+   For a write stage, add: `Edit only files the brief allows. Report changes and checks.`
+   For a review, add: `Review only. Change no file and no Git state. Put every finding,
+   with its evidence, in the worker_done body.`
+3. Before a review, record this fingerprint from the worktree root. Orca workers have
+   full access, so nothing else shows that a reviewer edited something.
+
+   ```bash
+   { git rev-parse HEAD; git symbolic-ref -q HEAD; git status --porcelain; git diff HEAD
+     git ls-files --others --exclude-standard -z | xargs -0 shasum; } | shasum
+   ```
+4. Start the worker in the active worktree:
+
+   ```bash
+   ORCA orchestration worker-start --environment local --spec-file <brief> \
+     --task-title "<stage>: <task>" --worktree "path:$(git rev-parse --show-toplevel)" \
+     --agent <claude|codex|antigravity>
+   ```
+
+   If the profile names an `agy` model, split its effort off the end:
+   `gemini-4-neon-medium` becomes `--model gemini-4-neon --effort medium`. For other
+   agents, pass a model only if the user named one.
+5. End your turn. Orca wakes you when the worker reports. Never run a writer at the same
+   time as any other stage in that worktree. Reviews can run together.
+6. When you wake, check the work as for any delegated task: read the diff and run the
+   checks yourself. After a review, repeat step 3. If anything changed, discard that
+   review, inspect the edits, and start a new one.
+7. Send fix rounds to the same worker with
+   `ORCA orchestration send --to dispatch:<dispatch_id>`. Start a new worker for each
+   independent review.
+8. If a start or a worker fails, do what Orca's output says. Do not start a second worker
+   while the first may still be alive. Then use the fallback rules above.

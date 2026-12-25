@@ -17,7 +17,9 @@ report, even when another agent writes code or reviews it.
 - **Delegation:** read [routing](references/routing.md) to load the current
   session overrides and host profile. Session choices take precedence.
   Without either, Codex, `agy`, and other hosts work locally and label their own
-  review as self-review. Claude Code has its own defaults.
+  review as self-review. Claude Code has its own defaults. In an Orca session
+  (`ORCA_AGENT_SESSION_ID` or `ORCA_TERMINAL_HANDLE` is set), Orca starts the agents for every stage except
+  the final branch review. Follow [Inside Orca](references/routing.md#inside-orca).
 
 Handle `dev-workflow setup` (including `--session codex-only`,
 `--session agy-only`, and `--repo`) and
