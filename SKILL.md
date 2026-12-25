@@ -121,9 +121,9 @@ and decisions there. Include these three sections:
 
 ## How this breaks
 - Second actor: <two users / two tabs / two jobs at once> → <expected>
-- Twice: <repeat, retry, second lap> → <expected>
+- Twice: <repeat, retry, second lap, a second turn in the same session> → <expected>
 - Negative: <what must NOT happen> → <expected>
-- Real environment: <browser, shipped bundle, deployed config> → <expected>
+- Real environment: <browser, shipped bundle, deployed config, real model, production-size data> → <expected>
 (Write "n/a — <why>" for a line that cannot happen, e.g. pure logic has no real environment.)
 ```
 
@@ -137,6 +137,10 @@ that would catch the bug. Choose e2e only when the behaviour exists only in a
 real browser: a flow across the page and storage or the server, a browser
 API, layout, or a second tab. Logic that a unit or integration test can reach
 does not get an e2e test.
+
+A test calls the entry point production calls. If a test needs a helper to
+build the input or reset state, production must call the same helper. A
+test-only helper hides the bug where production skips that step.
 
 ## Phase 2: Plan
 
@@ -187,6 +191,19 @@ and assert the resulting behavior and relevant side effects. Capture
 the action and its result. A screenshot can supplement these assertions.
 See [verification skills](references/verification-skills.md) for creating
 missing coverage and maintaining a verifier when a feature changes.
+
+**Features that call a model.** A test with a scripted or fake model proves
+the plumbing, not the behaviour. When a change touches a prompt, a tool the
+model calls, an output check, model settings, or the agent loop, run the real
+model through the production entry point. Use the repo's live check if it has
+one; if not, add the smallest one to the plan. Cover:
+- a conversation of several turns, where later turns depend on earlier ones;
+- production-size data, so tool results reach their real size;
+- each language the users write in.
+
+Record the pass rate and the tokens and cost per call. A pass rate under the
+repo's bar, or a cost over its ceiling, fails the check. Run it before Phase 5:
+a fix that a demo finds after the final review is an unreviewed fix.
 
 Keep one verification record for review and delivery. Record the checked
 revision (or diff), scenario, exact command, observed result, and evidence
@@ -293,6 +310,8 @@ The PR body includes:
 |---|---|
 | "We can add the tests at the end" | Task 1 pins the behaviour before implementation. |
 | "A browser test is always stronger" | Use the cheapest level that catches the bug. |
+| "The scripted-model tests pass, so the AI feature works" | They prove the plumbing. Run the live check on the real model before the final review. |
+| "The test helper sets up the turn, so the turn works" | Production must call that helper too. Test through the production entry point. |
 | "A delegated report means the task passed" | The controller checks the actual diff and test output. |
 | "The current agent reviewed its own work, so review was independent" | Record self-review explicitly. |
 | "Nothing reusable exists" | Document the search and the relevant modules. |

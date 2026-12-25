@@ -250,6 +250,18 @@ class AgentRoutingTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_saved_agy_model_reaches_every_agy_run_and_nothing_else(self):
+        run = ("run", "--host", "claude", "--agent", "agy", "task-review", str(self.brief))
+        self.assertNotIn("--model", self.route(*run)["args"])
+        self.route("setup", "--host", "claude", "--branch-review", "agy")
+        self.assertEqual(self.route("setup", "--host", "claude", "--agy-model", "neon")["models"], {"agy": "neon"})
+        self.assertEqual(self.route("status", "--host", "claude")["routes"]["branch-review"], "agy")
+        for args in (run, ("run", "--host", "claude", "branch-review", str(self.brief))):
+            sent = self.route(*args)["args"]
+            self.assertEqual(sent[sent.index("--model") + 1], "neon")
+        codex = self.route("run", "--host", "claude", "--agent", "codex", "task-review", str(self.brief))
+        self.assertNotIn("neon", codex["args"])
+
     def test_agy_host_profile_and_cross_model_dispatch(self):
         initial = self.route("status", "--host", "agy")
         self.assertFalse(initial["configured"])

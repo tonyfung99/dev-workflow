@@ -77,6 +77,12 @@ python3 <skill>/scripts/agents.py setup --host claude --test-author codex --impl
 python3 <skill>/scripts/agents.py setup --host agy --plan-review codex --branch-review codex
 ```
 
+`agy` runs on its own default model unless the repo names one. This applies to every host and stage:
+
+```bash
+python3 <skill>/scripts/agents.py setup --host claude --agy-model gemini-4-neon-medium
+```
+
 ## ACP workers
 
 Install [acpx](https://acpx.sh/install.html) and sign in to the selected
