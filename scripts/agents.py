@@ -20,6 +20,8 @@ ACP_ROUTE = re.compile(r"acpx:[a-zA-Z0-9][a-zA-Z0-9_-]*")
 ACP_REVIEW_SANDBOX = "DEV_WORKFLOW_ACPX_REVIEW_SANDBOX"
 WRITE_STAGES = ("test-author", "implementation")
 STAGES = ("plan-review", *WRITE_STAGES, "task-review", "branch-review")
+# Beside the host profiles: {"models": {"agy": "<name from `agy models`>"}}, for every host in the repo.
+MODELS = "models"
 
 
 def git_path(flag):
@@ -39,6 +41,12 @@ def valid_route(stage, agent):
     )
 
 
+def model_name(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("model name is blank")
+    return value
+
+
 def route_argument(parser, option, valid, metavar, **kwargs):
     def parse(agent):
         if not valid(agent):
@@ -55,7 +63,14 @@ def read_profiles(path):
         return {}
     if not isinstance(profiles, dict):
         raise ValueError(f"Expected profiles keyed by host in {path}")
+    models = profiles.get(MODELS, {})
+    if not isinstance(models, dict) or any(
+        agent != "agy" or not isinstance(model, str) or not model for agent, model in models.items()
+    ):
+        raise ValueError(f"Invalid models in {path}")
     for host, profile in profiles.items():
+        if host == MODELS:
+            continue
         if host not in HOSTS or not isinstance(profile, dict):
             raise ValueError(f"Invalid host profile {host!r} in {path}")
         for stage, agent in profile.items():
@@ -70,11 +85,13 @@ def save_profile(path, args):
     try:
         with stream:
             profiles = read_profiles(path)
-            profile = profiles.setdefault(args.host, {})
-            for stage in STAGES:
-                agent = vars(args)[stage]
-                if agent is not None:
-                    profile[stage] = agent
+            routes = {stage: vars(args)[stage] for stage in STAGES if vars(args)[stage] is not None}
+            # A model alone leaves the host without a profile, so its defaults still apply.
+            model = getattr(args, "agy_model", None)
+            if routes or not model:
+                profiles.setdefault(args.host, {}).update(routes)
+            if model:
+                profiles.setdefault(MODELS, {})["agy"] = model
             json.dump(profiles, stream, indent=2)
             stream.write("\n")
         lock.replace(path)
@@ -83,7 +100,7 @@ def save_profile(path, args):
         raise
 
 
-def cli_command(agent, writable):
+def cli_command(agent, writable, model=None):
     binary = shutil.which(agent)
     if binary is None:
         raise ValueError(f"{agent} CLI is not installed or is missing from PATH")
@@ -112,6 +129,8 @@ def cli_command(agent, writable):
             binary, "--input-format", "text", "--output-format", "text",
             "--disable-slash-commands", "--print-timeout", "870s",
         ]
+        if model:
+            command.extend(["--model", model])
         if writable:
             settings["enableTerminalSandbox"] = True
             command.extend(["--mode", "accept-edits", "--sandbox"])
@@ -254,7 +273,7 @@ def run_stage(args, agent):
         )
     else:
         result = subprocess.run(
-            cli_command(agent, writable),
+            cli_command(agent, writable, args.models.get(agent)),
             cwd=worktree,
             input=prompt,
             text=True,
@@ -291,6 +310,9 @@ def main():
             lambda agent, stage=stage: valid_route(stage, agent),
             "WORKER", dest=stage,
         )
+    commands.choices["setup"].add_argument(
+        "--agy-model", type=model_name, metavar="MODEL", help="Model agy uses in this repo, for every host (see `agy models`)",
+    )
     run = commands.choices["run"]
     route_argument(
         run, "--agent", lambda agent: agent in EXTERNAL_CLIS or ACP_ROUTE.fullmatch(agent),
@@ -305,12 +327,14 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.command == "run" and args.agent:
-            return run_stage(args, args.agent)
         path = git_path("--git-common-dir") / "dev-workflow-agents.json"
+        if args.command == "run" and args.agent:
+            args.models = read_profiles(path).get(MODELS, {})
+            return run_stage(args, args.agent)
         if args.command == "setup":
             save_profile(path, args)
         profiles = read_profiles(path)
+        args.models = profiles.get(MODELS, {})
         saved = profiles.get(args.host, {})
         routes = {stage: saved.get(stage, "current") for stage in STAGES}
         if args.command == "run":
@@ -320,6 +344,7 @@ def main():
             "configured": args.host in profiles,
             "config": str(path),
             "routes": routes,
+            "models": args.models,
             "cli_on_path": {agent: shutil.which(agent) is not None
                             for agent in (*EXTERNAL_CLIS, "acpx")},
             "acpx_review_launcher_configured": acpx_review_sandbox() is not None,

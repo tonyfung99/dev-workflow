@@ -40,6 +40,10 @@ python3 <skill>/scripts/agents.py setup --host claude --implementation agy --bra
   `native` using fresh `invoke_subagent` sessions without falling through to
   external CLIs.
 
+In an Orca session, [Inside Orca](routing.md#inside-orca) says how to start
+delegated stages. It replaces `invoke_subagent` for every stage except the final branch
+review.
+
 ## Phase mapping
 
 | Phase | Antigravity native aid |

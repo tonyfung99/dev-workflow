@@ -135,5 +135,9 @@ steps and the Claude Code PR hook, and
 [Antigravity integration](references/agy.md) for `agy` phase mapping and
 [templates/agy-hooks.json](templates/agy-hooks.json).
 
+Inside [Orca](https://orca.dev), Orca starts the delegated agents, so you can watch and
+message them there. The final branch review still runs through the scripts. See
+[Inside Orca](references/routing.md#inside-orca).
+
 Use an [ACP worker](references/routing.md#acp-workers) to delegate through
 acpx. Gemini CLI and DeepSeek Harness use the same route format.
